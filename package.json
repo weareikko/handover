@@ -1,6 +1,6 @@
 {
   "name": "@weareikko/handover",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "Reload a Node.js server with no lost request: the new version starts, then the old one leaves.",
   "keywords": [
     "cluster",
