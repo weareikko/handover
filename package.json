@@ -10,7 +10,7 @@
     "systemd",
     "zero-downtime"
   ],
-  "homepage": "https://github.com/weareikko/handover#readme",
+  "homepage": "https://handover.ikko.dev",
   "bugs": {
     "url": "https://github.com/weareikko/handover/issues"
   },
