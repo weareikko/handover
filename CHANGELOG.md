@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file. Each pull reque
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.0.4 - 2026-12-23
+
+### Added
+
+- `--node <path>` chooses the Node.js binary of the app, and each reload reads it again: a release can change the version of Node.js with no lost request ([#7])
+
+### Fixed
+
+- A process that the system cannot run is detected at once, instead of at the end of `--start-timeout` ([#7])
+
+[#7]: https://github.com/weareikko/handover/pull/7
+
 ## 0.0.3 - 2026-12-23
 
 ### Fixed
