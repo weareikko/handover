@@ -1,0 +1,463 @@
+/* One size and one line height, two weights, two families. The grid gives the order; an underline is a link. */
+@font-face {
+  font-family: Inter;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('./fonts/inter.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('./fonts/jetbrains-mono.woff2') format('woff2');
+}
+/* The system fonts with the width and the height of the two others: nothing moves when these load */
+@font-face {
+  font-family: 'Inter fallback';
+  font-weight: 400;
+  src: local('Arial'), local('Liberation Sans');
+  size-adjust: 106.9%;
+  ascent-override: 90.6%;
+  descent-override: 22.6%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Inter fallback';
+  font-weight: 700;
+  src: local('Arial Bold'), local('Liberation Sans Bold');
+  size-adjust: 102.4%;
+  ascent-override: 94.6%;
+  descent-override: 23.6%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'JetBrains Mono fallback';
+  src: local('Menlo'), local('Courier New'), local('Liberation Mono');
+  ascent-override: 102%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+}
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fff, #0b0b0b);
+  --ink: light-dark(#000, #ededed);
+  --quiet: light-dark(#6b6b6b, #949494);
+  --hair: light-dark(#b5b5b5, #555);
+  /* The text size of the browser, a little larger on a screen wider than 1440 px */
+  --size: clamp(1rem, 1rem + (100vw - 90rem) * 0.005, 1.25rem);
+  --line: round(1.5 * var(--size), 1px);
+  --gap: clamp(var(--size), 4vw, 1.5 * var(--size));
+  /* Between two rows of a list that can wrap */
+  --row: calc(0.5 * var(--line));
+  --sans: Inter, 'Inter fallback', sans-serif;
+  --mono: 'JetBrains Mono', 'JetBrains Mono fallback', monospace;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+[hidden] {
+  display: none !important;
+}
+html {
+  text-size-adjust: 100%;
+  background: var(--paper);
+}
+/* The width of the page in characters gives the layout: a larger text has the layout of a smaller screen */
+body {
+  container: page / inline-size;
+  max-width: 65em;
+  margin: 0 auto;
+  padding: clamp(var(--line), 6vw, 2 * var(--line)) max(var(--gap), env(safe-area-inset-right))
+    max(2 * var(--line), env(safe-area-inset-bottom)) max(var(--gap), env(safe-area-inset-left));
+  color: var(--ink);
+  font: 400 var(--size) / var(--line) var(--sans);
+}
+h1,
+h2,
+button {
+  font: inherit;
+  color: inherit;
+}
+h1,
+h2,
+b {
+  font-weight: 700;
+}
+/* Both families have the same x-height (0.55): they need no correction of the size */
+code,
+.mono {
+  font-family: var(--mono);
+  font-size: 1em;
+  font-variant-ligatures: none;
+  font-variant-numeric: normal;
+}
+p,
+li,
+dd {
+  text-wrap: pretty;
+}
+p code,
+dt code,
+dd code {
+  line-height: 1;
+}
+ul,
+ol {
+  list-style: none;
+}
+button {
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.16em;
+}
+@media (hover: hover) {
+  button:hover {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.16em;
+  }
+}
+:focus-visible {
+  outline: 1px solid var(--ink);
+  outline-offset: 2px;
+}
+/* A finger needs 44 px: the area grows, the text does not move */
+@media (pointer: coarse) {
+  a,
+  button {
+    position: relative;
+  }
+  a::after,
+  button::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: 44px;
+    translate: -50% -50%;
+  }
+  .links {
+    row-gap: max(0px, 44px - var(--line)) !important;
+  }
+}
+
+/* A section: the title above its content, then beside it when there is room */
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--row) var(--gap);
+}
+section,
+footer {
+  margin-top: calc(2 * var(--line));
+}
+footer {
+  margin-top: var(--line);
+}
+.text {
+  max-width: 34em;
+}
+.content:not(ul, dl) > * + * {
+  margin-top: var(--row);
+}
+header {
+  position: relative;
+}
+#theme {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+/* A long command continues on the next line, before an option, with an indent */
+.commands code {
+  display: block;
+  padding-left: 2ch;
+  text-indent: -2ch;
+  user-select: all;
+  overflow-wrap: break-word;
+}
+.commands span {
+  display: inline-block;
+  max-width: 100%;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+.features {
+  display: grid;
+  gap: var(--row) var(--gap);
+}
+.pairs {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--row) var(--gap);
+  font-variant-numeric: tabular-nums;
+}
+.options {
+  display: block;
+}
+.options dd + dt {
+  margin-top: var(--row);
+}
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--gap);
+}
+
+/* The demo: from top to bottom beside its steps, or from left to right above them */
+.reload {
+  display: grid;
+  grid-template-columns: minmax(6.9em, 2fr) 3fr;
+  gap: var(--line) var(--gap);
+  margin-top: calc(1.5 * var(--line));
+}
+#demo {
+  position: relative;
+  container-type: size;
+  height: calc(14 * var(--line));
+}
+#demo svg {
+  position: absolute;
+  inset: var(--line) 0;
+  width: 100%;
+  height: calc(100% - 2 * var(--line));
+  overflow: visible;
+}
+#demo g {
+  transform: matrix(0, 1, 1, 0, 0, 0);
+}
+#demo path {
+  fill: none;
+  stroke: var(--hair);
+  vector-effect: non-scaling-stroke;
+  transition: opacity 0.6s;
+}
+#demo path[data-state='starting'] {
+  stroke-dasharray: 2 4;
+}
+#demo [data-state='gone'] {
+  opacity: 0;
+}
+#demo p {
+  position: absolute;
+  white-space: nowrap;
+}
+.end {
+  inset: 0 0 auto;
+  text-align: center;
+}
+.end:last-of-type {
+  inset: auto 0 0;
+}
+.end br,
+.end .all,
+.version span {
+  display: none;
+}
+.version {
+  top: 26%;
+  left: 0;
+  transition: opacity 0.6s;
+}
+.version ~ .version {
+  right: 0;
+  left: auto;
+}
+.version::before {
+  content: '';
+  display: inline-block;
+  width: 0.5625em;
+  height: 0.5625em;
+  margin-right: 0.5em;
+  border: 1px solid;
+  background: currentColor;
+  transition: background-color 0.3s;
+}
+.version[data-state='starting']::before {
+  background: none;
+}
+#demo i {
+  --dot: 0.4375em;
+  position: absolute;
+  top: calc(-0.5 * var(--dot));
+  left: calc(-0.5 * var(--dot));
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: var(--ink);
+  translate: calc(var(--v) * 100cqw) calc(var(--line) + var(--u) * (100cqh - 2 * var(--line)));
+}
+/* One request in two, so that the dots do not touch */
+#demo i:nth-of-type(even) {
+  visibility: hidden;
+}
+/* Before the script starts the demo. The drawing comes back by itself if the script does not load. */
+.wait #demo {
+  animation: 3s step-end wait;
+}
+@keyframes wait {
+  from {
+    visibility: hidden;
+  }
+}
+#steps {
+  display: grid;
+  gap: var(--row) var(--gap);
+  align-content: space-between;
+}
+#steps > li {
+  transition: color 0.4s;
+}
+#steps > .quiet {
+  color: var(--quiet);
+}
+.controls {
+  grid-column: 1 / -1;
+  min-height: var(--line);
+}
+
+/* A small phone with a large text: one column for all */
+@container page (width < 13em) {
+  .reload {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pairs {
+    display: block;
+  }
+  .pairs dd + dt {
+    margin-top: var(--row);
+  }
+}
+
+/* The option and its description on one line */
+@container page (width >= 30em) {
+  .options {
+    display: grid;
+  }
+  .options dd + dt {
+    margin-top: 0;
+  }
+}
+
+/* The demo from left to right */
+@container page (width >= 38em) {
+  .reload {
+    display: block;
+    margin-top: calc(2 * var(--line));
+  }
+  #demo {
+    height: calc(9 * var(--line));
+  }
+  #demo svg {
+    inset: 0;
+    height: 100%;
+  }
+  #demo g {
+    transform: none;
+  }
+  .end {
+    inset: calc(50% - 1.25 * var(--line)) auto auto 0;
+    line-height: calc(1.25 * var(--line));
+    text-align: left;
+  }
+  .end:last-of-type {
+    inset: calc(50% - 1.25 * var(--line)) 0 auto auto;
+    text-align: right;
+  }
+  .end br,
+  .end .all,
+  .version span {
+    display: inline;
+  }
+  .end .half {
+    display: none;
+  }
+  .version,
+  .version ~ .version {
+    top: calc(24% - 1.5 * var(--line));
+    right: auto;
+    left: 40%;
+  }
+  .version ~ .version {
+    top: calc(76% + 0.5 * var(--line));
+  }
+  #demo i {
+    translate: calc(var(--u) * 100cqw) calc(var(--v) * 100cqh);
+  }
+  #demo i:nth-of-type(even) {
+    visibility: inherit;
+  }
+  #steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: var(--line);
+  }
+  .controls {
+    margin-top: var(--line);
+  }
+}
+
+/* Each description on one line: the rows need no space. The lists have two columns. */
+@container page (width >= 41em) {
+  .pairs {
+    row-gap: 0;
+  }
+  .features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: var(--line);
+  }
+  .content:not(ul, dl) > * + * {
+    margin-top: var(--line);
+  }
+}
+@container page (width >= 45em) {
+  #steps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* The title beside its content */
+@container page (width >= 49em) {
+  .grid {
+    grid-template-columns: 6.5em minmax(0, 1fr);
+  }
+  header .text {
+    padding-right: 3em;
+  }
+  section,
+  footer {
+    margin-top: calc(3 * var(--line));
+  }
+  .grid > .content {
+    grid-column: 2 / -1;
+  }
+}
+
+/* Four columns for the whole page */
+@container page (width >= 61.75em) {
+  .grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .pairs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .pairs > :nth-child(even) {
+    grid-column: span 2;
+  }
+}

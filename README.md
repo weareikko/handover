@@ -4,6 +4,8 @@
 
 It is a small command for a server where a process manager such as Supervisor or systemd already keeps the app alive. It needs Node.js 22.12 or later and has no dependency.
 
+Website: [handover.ikko.dev](https://handover.ikko.dev)
+
 ```sh
 npm install @weareikko/handover
 
@@ -136,7 +138,7 @@ location / {
 
 - **Two versions run together** for a moment at each reload. A database migration must work with both.
 - **Long connections are cut.** A WebSocket, an event stream or a request that lasts longer than `--drain-timeout` ends with the old process.
-- **Memory:** a reload needs room for two versions, and `handover` itself takes one more Node.js process (about 50 MB).
+- **Memory:** a reload needs room for two versions, and `handover` itself takes one more Node.js process (about 65 MB).
 - **Sessions in memory** are lost at each reload, as with a restart.
 - **The app must listen on a port.** `handover` does not run scripts or queue workers that listen on nothing.
 - **A killed process loses its requests.** Only reloads and stops are graceful.

@@ -11,6 +11,7 @@
 - Tests: `npm test` (builds first: the integration tests run `bin/handover.js` from `dist/`)
 - Coverage: `npm run test:ci`
 - Build: `npm run build`
+- Landing page: `npm run site:dev`, `npm run site:build` (to `site/dist/`)
 
 ## Architecture map
 
@@ -19,6 +20,7 @@
 - `src/pidfile.ts`: PID file, status file (`<pidfile>.status`) and `requestReload()`.
 - `src/preload.ts`: code loaded in each app process with `--import`; delays `closeIdleConnections()`.
 - `src/config.ts`: argv. `src/cli.ts`: `main(argv, runtime)`, help and version. `src/errors.ts`: errors with a hint.
+- `site/`: the landing page, not in the npm package. One font size, two weights, black and white, four columns: keep it so. `demo.ts` gives each frame of the demo, `main.ts` plays it and changes the theme. `vite.config.ts` writes `_headers`, with the hashes of the inline code for the security policy: add no `style` attribute and no other origin. The options, the limits and the examples repeat the README: change both.
 
 ## Rules that the tests protect
 
@@ -39,5 +41,6 @@
 - Commit messages: English, imperative mood, no conventional commit prefix.
 - **Never edit `CHANGELOG.md` directly.** Each pull request adds a fragment `.changelog/<slug>.md`. Do not write the pull request number. Set the `no-changelog` label for changes users do not see.
 - Each merge into `main` releases with the `Release` workflow (`publish.yml`): the version comes from the fragments, and no fragment means no release. Do not tag or publish by hand. Tags have no `v` prefix.
+- `site.yml` deploys the landing page to Cloudflare Pages (https://handover.ikko.dev): `main` to production, a pull request of this repository to a preview.
 - npm trusted publishing is bound to `publish.yml`: keep the publish job in that file.
 - This repository is public: no client name, server name or internal link.
