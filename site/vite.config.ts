@@ -1,17 +1,15 @@
 import { defineConfig } from 'vite';
-import { DEFAULTS, draw, type Method, simulate } from './scene.js';
+import { refused, reloaded } from './requests.js';
 
-/** Draw the demo into the HTML: the page shows its result before, or without, JavaScript. */
-const drawDemo = {
-  name: 'draw-demo',
+/** Write the demo into the HTML: the page is complete before, or without, JavaScript. */
+const writeDemo = {
+  name: 'write-demo',
   transformIndexHtml: (html: string) =>
-    html
-      .replace(/<!-- track:(\w+) -->/g, (_, method: Method) => draw(method, DEFAULTS, 1100))
-      .replace(/<!-- result:(\w+) -->/g, (_, method: Method) => simulate(method, DEFAULTS).result),
+    html.replace('<!-- reloaded -->', reloaded).replace('<!-- refused -->', refused),
 };
 
 export default defineConfig({
   root: import.meta.dirname,
-  plugins: [drawDemo],
+  plugins: [writeDemo],
   build: { target: 'es2022', outDir: 'dist', emptyOutDir: true },
 });
