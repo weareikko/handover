@@ -17,13 +17,14 @@
 - `src/supervisor.ts`: the logic of start, reload, replacement and stop. No I/O: `fork` is injected.
 - `src/start.ts`: connects the supervisor to `node:cluster`, the signals and the PID file.
 - `src/pidfile.ts`: PID file, status file (`<pidfile>.status`) and `requestReload()`.
-- `src/preload.ts`: loaded in each app process with `--import`; delays `closeIdleConnections()`.
+- `src/preload.ts`: code loaded in each app process with `--import`; delays `closeIdleConnections()`.
 - `src/config.ts`: argv. `src/cli.ts`: `main(argv, runtime)`, help and version. `src/errors.ts`: errors with a hint.
 
 ## Rules that the tests protect
 
 - Retire an old process with `disconnect()` first, and `SIGTERM` only after the drain time. The other order loses requests.
 - Never resolve the symbolic link of `--cwd`: each reload must follow it again.
+- Read no file of the package after the start: a deploy can delete the release that contains it.
 - Do not name an option `--env-file`: Node.js reads it itself, even after the name of the script.
 - A reload asked during a reload starts one more round, so that the last code wins.
 

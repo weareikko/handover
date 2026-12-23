@@ -49,7 +49,7 @@ describe('start', () => {
     expect(signals.eventNames()).toEqual([]);
     const settings = setupPrimary.mock.calls[0]![0];
     expect(settings).toMatchObject({ exec: config.entry, args: ['--flag'], cwd: config.cwd });
-    expect(settings.execArgv[1]).toMatch(/preload\.js$/);
+    expect(settings.execArgv[1]).toMatch(/^data:text\/javascript,/);
     expect(settings.execArgv[2]).toBe(`--env-file=${config.envFile}`);
   });
 
