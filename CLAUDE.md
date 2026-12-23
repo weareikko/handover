@@ -1,0 +1,41 @@
+# CLAUDE.md
+
+## Project
+
+`@weareikko/handover` is a Node.js `>=22.12`, ESM TypeScript CLI and library with no runtime dependency. `start` runs a server in `node:cluster` processes and replaces them on `SIGHUP` with no lost request; `reload` sends the signal and waits for the result.
+
+## Commands
+
+- Install: `npm ci`
+- Full local check: `npm run check` (lint, format, types, tests)
+- Tests: `npm test` (builds first: the integration tests run `bin/handover.js` from `dist/`)
+- Coverage: `npm run test:ci`
+- Build: `npm run build`
+
+## Architecture map
+
+- `src/supervisor.ts`: the logic of start, reload, replacement and stop. No I/O: `fork` is injected.
+- `src/start.ts`: connects the supervisor to `node:cluster`, the signals and the PID file.
+- `src/pidfile.ts`: PID file, status file (`<pidfile>.status`) and `requestReload()`.
+- `src/preload.ts`: loaded in each app process with `--import`; delays `closeIdleConnections()`.
+- `src/config.ts`: argv. `src/cli.ts`: `main(argv, runtime)`, help and version. `src/errors.ts`: errors with a hint.
+
+## Rules that the tests protect
+
+- Retire an old process with `disconnect()` first, and `SIGTERM` only after the drain time. The other order loses requests.
+- Never resolve the symbolic link of `--cwd`: each reload must follow it again.
+- Do not name an option `--env-file`: Node.js reads it itself, even after the name of the script.
+- A reload asked during a reload starts one more round, so that the last code wins.
+
+## Testing guidance
+
+- Colocated tests: `foo.ts` → `foo.test.ts`. Coverage thresholds are 100% (98% branches).
+- Unit tests use `FakeWorker` and fake timers. `src/integration.test.ts` uses real processes and connections, and accepts no request error.
+
+## Release and repository notes
+
+- Commit messages: English, imperative mood, no conventional commit prefix.
+- **Never edit `CHANGELOG.md` directly.** Each pull request adds a fragment `.changelog/<slug>.md`. Do not write the pull request number. Set the `no-changelog` label for changes users do not see.
+- Each merge into `main` releases with the `Release` workflow (`publish.yml`): the version comes from the fragments, and no fragment means no release. Do not tag or publish by hand. Tags have no `v` prefix.
+- npm trusted publishing is bound to `publish.yml`: keep the publish job in that file.
+- This repository is public: no client name, server name or internal link.

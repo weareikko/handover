@@ -1,0 +1,227 @@
+import { errorMessage } from './errors.js';
+
+/** The part of a `node:cluster` worker that the supervisor uses. */
+export interface WorkerLike {
+  readonly process: { readonly pid?: number; kill(signal: NodeJS.Signals): boolean };
+  isConnected(): boolean;
+  disconnect(): unknown;
+  on(event: 'error', listener: (error: Error) => void): unknown;
+  once(event: 'listening', listener: () => void): unknown;
+  once(event: 'exit', listener: (code: number | null, signal: string | null) => void): unknown;
+}
+
+export interface ReloadResult {
+  ok: boolean;
+  /** Why the new version did not start. */
+  error?: string;
+}
+
+export interface SupervisorOptions {
+  /** Start one app process, from the current code. */
+  fork: () => WorkerLike;
+  /** Number of app processes. */
+  workers: number;
+  /** Time for a new process to listen, in milliseconds. */
+  startTimeout: number;
+  /** Time for an old process to finish its requests before SIGTERM, in milliseconds. */
+  drainTimeout: number;
+  /** Time between SIGTERM and SIGKILL, in milliseconds. */
+  stopTimeout: number;
+  log: (message: string) => void;
+  onReady?: () => void;
+  onReload?: (result: ReloadResult) => void;
+}
+
+/** Wait before a new try when a process fails or stops just after its start. */
+const RETRY_DELAY = 1000;
+
+const delay = (time: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, time);
+  });
+
+/** Keeps the app processes alive, and replaces them without a gap on `reload()`. */
+export class Supervisor {
+  readonly #options: SupervisorOptions;
+  /** The processes in service. */
+  #active = new Set<WorkerLike>();
+  /** Every live process: starting, in service, or finishing its requests. */
+  readonly #alive = new Set<WorkerLike>();
+  readonly #done = Promise.withResolvers<number>();
+  #generation = 0;
+  #ready = false;
+  #reloading = false;
+  #pending = false;
+  #stopping = false;
+  #exitCode = 0;
+
+  constructor(options: SupervisorOptions) {
+    this.#options = options;
+  }
+
+  /** Start the app. Resolves with the exit code once every process has stopped. */
+  async run(): Promise<number> {
+    try {
+      this.#active = await this.#startAll();
+    } catch (error) {
+      if (!this.#stopping) {
+        this.#options.log(`The app did not start: ${errorMessage(error)}`);
+        this.stop(1);
+      }
+      return this.#done.promise;
+    }
+    if (!this.#stopping) {
+      this.#ready = true;
+      this.#options.onReady?.();
+      if (this.#pending) await this.reload();
+    }
+    return this.#done.promise;
+  }
+
+  /**
+   * Start the current code, then retire the previous processes. When the new
+   * code does not start, the previous processes stay in service. A call during
+   * a reload starts one more round, so that the last code always wins.
+   */
+  async reload(): Promise<void> {
+    if (this.#stopping) return;
+    this.#pending = true;
+    if (this.#reloading || !this.#ready) return;
+    this.#reloading = true;
+    let result: ReloadResult = { ok: false };
+    while (this.#pending && !this.#stopping) {
+      this.#pending = false;
+      // oxlint-disable-next-line no-await-in-loop -- one round at a time
+      result = await this.#replaceAll();
+    }
+    this.#reloading = false;
+    if (!this.#stopping) this.#options.onReload?.(result);
+  }
+
+  /** Stop every process with SIGTERM, then SIGKILL after `stopTimeout`. */
+  stop(exitCode = 0): void {
+    if (this.#stopping) return;
+    this.#stopping = true;
+    this.#exitCode = exitCode;
+    for (const worker of this.#alive) this.#terminate(worker);
+    this.#finishWhenEmpty();
+  }
+
+  async #replaceAll(): Promise<ReloadResult> {
+    try {
+      const fresh = await this.#startAll();
+      const previous = this.#active;
+      this.#active = fresh;
+      this.#generation += 1;
+      for (const worker of previous) this.#retire(worker);
+      this.#options.log('Reload: the new version is in service.');
+      return { ok: true };
+    } catch (error) {
+      const message = errorMessage(error);
+      this.#options.log(`Reload failed, the previous version stays in service: ${message}`);
+      return { ok: false, error: message };
+    }
+  }
+
+  async #startAll(): Promise<Set<WorkerLike>> {
+    const workers: WorkerLike[] = [];
+    try {
+      while (workers.length < this.#options.workers) {
+        // oxlint-disable-next-line no-await-in-loop -- a broken version stops at its first process
+        workers.push(await this.#start());
+      }
+      if (!workers.every((worker) => this.#alive.has(worker))) {
+        throw new Error('a process stopped just after its start');
+      }
+      return new Set(workers);
+    } catch (error) {
+      for (const worker of workers) this.#terminate(worker);
+      throw error;
+    }
+  }
+
+  #start(): Promise<WorkerLike> {
+    const { fork, log, startTimeout } = this.#options;
+    const started = Promise.withResolvers<WorkerLike>();
+    if (this.#stopping) {
+      started.reject(new Error('the supervisor is stopping'));
+      return started.promise;
+    }
+
+    const worker = fork();
+    let listeningAt = 0;
+    this.#alive.add(worker);
+    const timer = setTimeout(() => {
+      started.reject(new Error(`it does not listen after ${startTimeout / 1000} s`));
+      worker.process.kill('SIGKILL');
+    }, startTimeout);
+
+    worker.on('error', (error) => log(`Process ${worker.process.pid}: ${error.message}`));
+    worker.once('listening', () => {
+      clearTimeout(timer);
+      listeningAt = Date.now();
+      started.resolve(worker);
+    });
+    worker.once('exit', (code, signal) => {
+      clearTimeout(timer);
+      this.#alive.delete(worker);
+      const reason = signal ? `signal ${signal}` : `code ${code}`;
+      started.reject(new Error(`the process exited with ${reason}`));
+      const wasActive = this.#active.delete(worker);
+      if (this.#stopping) {
+        this.#finishWhenEmpty();
+      } else if (wasActive) {
+        log(`Process ${worker.process.pid} exited with ${reason}, starting a new one.`);
+        void this.#replaceOne(Date.now() - listeningAt < RETRY_DELAY);
+      }
+    });
+    return started.promise;
+  }
+
+  /** Replace a process that stopped by itself, unless a reload replaces them all. */
+  async #replaceOne(wait: boolean): Promise<void> {
+    const generation = this.#generation;
+    if (wait) await delay(RETRY_DELAY);
+    while (!this.#stopping && generation === this.#generation) {
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- retry until it starts
+        const worker = await this.#start();
+        if (generation === this.#generation) this.#active.add(worker);
+        else this.#retire(worker);
+        return;
+      } catch (error) {
+        if (this.#stopping) return;
+        this.#options.log(`The new process did not start: ${errorMessage(error)}`);
+        // Nothing serves the app any more: let the process manager start again.
+        if (this.#active.size === 0 && !this.#reloading) {
+          this.stop(1);
+          return;
+        }
+        // oxlint-disable-next-line no-await-in-loop -- wait between two tries
+        await delay(RETRY_DELAY);
+      }
+    }
+  }
+
+  /**
+   * `disconnect()` first takes the process out of the distribution of the
+   * connections. An immediate SIGTERM would lose a connection that is already on
+   * its way to the process: its request would never get an answer.
+   */
+  #retire(worker: WorkerLike): void {
+    if (worker.isConnected()) worker.disconnect();
+    const timer = setTimeout(() => this.#terminate(worker), this.#options.drainTimeout);
+    worker.once('exit', () => clearTimeout(timer));
+  }
+
+  #terminate(worker: WorkerLike): void {
+    if (!this.#alive.has(worker)) return;
+    worker.process.kill('SIGTERM');
+    const timer = setTimeout(() => worker.process.kill('SIGKILL'), this.#options.stopTimeout);
+    worker.once('exit', () => clearTimeout(timer));
+  }
+
+  #finishWhenEmpty(): void {
+    if (this.#alive.size === 0) this.#done.resolve(this.#exitCode);
+  }
+}
