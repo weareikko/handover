@@ -134,8 +134,8 @@
           <li>
             <h3>The new version starts</h3>
             <p>
-              From the current target of the symbolic link, with the current environment file. It
-              has 20 seconds to listen. If it fails, the reload stops here.
+              From the current target of the symbolic link, with the current environment file and
+              Node.js version. It has 20 seconds to listen. If it fails, the reload stops here.
             </p>
           </li>
           <li>
@@ -301,7 +301,7 @@ location / {
 
       <section class="wrap options" aria-labelledby="options-title">
         <div class="head">
-          <h2 id="options-title">Seven options, no configuration file</h2>
+          <h2 id="options-title">Eight options, no configuration file</h2>
           <p>Node.js 22.12 or later, on Linux or macOS. No dependency.</p>
         </div>
         <div class="scroll" tabindex="0" role="region" aria-label="Table of the options">
@@ -330,6 +330,14 @@ location / {
                   Environment file, relative to <code>--cwd</code>, read again at each reload.
                 </td>
                 <td>None</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--node &lt;path&gt;</code></th>
+                <td>
+                  Node.js binary of the app, relative to <code>--cwd</code>, read again at each
+                  reload.
+                </td>
+                <td>The one that runs <code>handover</code></td>
               </tr>
               <tr>
                 <th scope="row"><code>--workers &lt;number&gt;</code></th>
