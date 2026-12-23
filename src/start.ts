@@ -1,5 +1,7 @@
 import cluster from 'node:cluster';
+import { accessSync, constants } from 'node:fs';
 import type { StartConfig } from './config.js';
+import { errorMessage } from './errors.js';
 import { removePid, writePid, writeStatus } from './pidfile.js';
 import { PRELOAD } from './preload.js';
 import { Supervisor, type WorkerLike } from './supervisor.js';
@@ -12,15 +14,37 @@ export interface StartRuntime {
     cwd: string;
     execArgv: string[];
   }) => void;
-  fork: () => WorkerLike;
+  /** Start one app process, with the Node.js binary `node` or the current one. */
+  fork: (node?: string) => WorkerLike;
   /** Receives SIGHUP, SIGTERM and SIGINT. */
   signals: Pick<NodeJS.EventEmitter, 'on' | 'off'>;
+}
+
+/**
+ * `cluster.setupPrimary()` has no option for the Node.js binary. `cluster.fork()`
+ * calls `child_process.fork()`, which reads `process.execPath` at each call: change
+ * it for the time of this synchronous call.
+ */
+function forkWith(node: string | undefined): WorkerLike {
+  if (node === undefined) return cluster.fork();
+  try {
+    accessSync(node, constants.X_OK);
+  } catch (error) {
+    throw new Error(`the Node.js binary cannot run: ${errorMessage(error)}`, { cause: error });
+  }
+  const { execPath } = process;
+  process.execPath = node;
+  try {
+    return cluster.fork();
+  } finally {
+    process.execPath = execPath;
+  }
 }
 
 export const defaultStartRuntime = (log: StartRuntime['log']): StartRuntime => ({
   log,
   setupPrimary: (settings) => cluster.setupPrimary(settings),
-  fork: () => cluster.fork(),
+  fork: forkWith,
   signals: process,
 });
 
@@ -33,7 +57,7 @@ export async function start(config: StartConfig, runtime: StartRuntime): Promise
   runtime.setupPrimary({ exec: config.entry, args: config.args, cwd: config.cwd, execArgv });
 
   const supervisor = new Supervisor({
-    fork: runtime.fork,
+    fork: () => runtime.fork(config.node),
     workers: config.workers,
     startTimeout: config.startTimeout,
     drainTimeout: config.drainTimeout,

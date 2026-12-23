@@ -11,6 +11,8 @@ export interface StartConfig {
   cwd: string;
   pidfile?: string;
   envFile?: string;
+  /** The Node.js binary of the app processes, absolute. */
+  node?: string;
   workers: number;
   /** Times in milliseconds. */
   startTimeout: number;
@@ -69,6 +71,7 @@ function resolveStart(argv: string[], base: string): StartConfig {
         pidfile: { type: 'string' },
         // Not `env-file`: Node.js reads that option itself, even after the name of the script.
         dotenv: { type: 'string' },
+        node: { type: 'string' },
         workers: { type: 'string', default: '1' },
         'start-timeout': { type: 'string', default: '20' },
         'drain-timeout': { type: 'string', default: '10' },
@@ -97,6 +100,7 @@ function resolveStart(argv: string[], base: string): StartConfig {
     cwd,
     pidfile: values.pidfile === undefined ? undefined : resolve(base, values.pidfile),
     envFile: values.dotenv === undefined ? undefined : resolve(cwd, values.dotenv),
+    node: values.node === undefined ? undefined : resolve(cwd, values.node),
     workers,
     startTimeout: seconds('start-timeout', values['start-timeout']),
     drainTimeout: seconds('drain-timeout', values['drain-timeout']),

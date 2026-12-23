@@ -156,7 +156,17 @@ export class Supervisor {
       worker.process.kill('SIGKILL');
     }, startTimeout);
 
-    worker.on('error', (error) => log(`Process ${worker.process.pid}: ${error.message}`));
+    worker.on('error', (error) => {
+      if (worker.process.pid !== undefined) {
+        log(`Process ${worker.process.pid}: ${error.message}`);
+        return;
+      }
+      // The system could not run the binary: there is no process, and no `exit` event will come.
+      clearTimeout(timer);
+      this.#alive.delete(worker);
+      started.reject(error);
+      if (this.#stopping) this.#finishWhenEmpty();
+    });
     worker.once('listening', () => {
       clearTimeout(timer);
       listeningAt = Date.now();
