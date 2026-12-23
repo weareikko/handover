@@ -1,22 +1,21 @@
-const DURATION = 8000;
+import { frame, place } from './demo.js';
 
 const root = document.documentElement;
 const dark = matchMedia('(prefers-color-scheme: dark)');
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
 const theme = document.querySelector<HTMLButtonElement>('#theme')!;
-const again = document.querySelector<HTMLButtonElement>('#again')!;
 
-function isNight(): boolean {
+function isDark(): boolean {
   return root.dataset.theme ? root.dataset.theme === 'dark' : dark.matches;
 }
 
 function nameTheme(): void {
-  theme.textContent = isNight() ? 'Day' : 'Night';
+  theme.textContent = isDark() ? 'Light' : 'Dark';
 }
 
 theme.addEventListener('click', () => {
-  root.dataset.theme = isNight() ? 'light' : 'dark';
+  root.dataset.theme = isDark() ? 'light' : 'dark';
   try {
     localStorage.setItem('theme', root.dataset.theme);
   } catch {
@@ -28,39 +27,79 @@ dark.addEventListener('change', nameTheme);
 nameTheme();
 theme.hidden = false;
 
-/** Each text is in two parts: the answers so far, and the rest, which keeps its place. */
-const flows = [...document.querySelectorAll<HTMLElement>('.flow')].map((element) => {
-  const text = element.textContent.trim();
-  const shown = document.createElement('span');
-  const rest = document.createElement('span');
-  rest.className = 'rest';
-  shown.textContent = text;
-  element.replaceChildren(shown, rest);
-  return { text, shown, rest };
-});
+const demo = document.querySelector<HTMLElement>('#demo')!;
+const pause = document.querySelector<HTMLButtonElement>('#pause')!;
+const sent = demo.querySelector('#sent')!;
+const answered = demo.querySelector('#answered')!;
+const dots = [...demo.querySelectorAll('i')];
+const paths = [...demo.querySelectorAll('path')];
+const versions = [...demo.querySelectorAll<HTMLElement>('.version')];
+const steps = [...document.querySelectorAll<HTMLElement>('#steps > li')];
 
-let frame = 0;
+/** Write a text only when it changes. */
+function write(element: Element, text: string): void {
+  if (element.textContent !== text) element.textContent = text;
+}
 
-function run(): void {
-  cancelAnimationFrame(frame);
-  const start = performance.now();
-  const step = (now: number): void => {
-    const progress = Math.min(1, Math.max(0, now - start) / DURATION);
-    for (const { text, shown, rest } of flows) {
-      const count = Math.round(progress * text.length);
-      shown.textContent = text.slice(0, count);
-      rest.textContent = text.slice(count);
+function show(time: number): void {
+  const now = frame(time);
+  for (const [index, dot] of dots.entries()) {
+    const position = now.dots[index];
+    dot.hidden = !position;
+    if (position) dot.style.translate = place(position);
+  }
+  for (const [lane, version] of now.versions.entries()) {
+    const label = versions[lane]!;
+    // A version that leaves keeps its name while it fades.
+    if (version.state !== 'gone') {
+      write(label.firstElementChild!, version.name);
+      write(label.lastElementChild!, version.state);
     }
-    if (progress < 1) frame = requestAnimationFrame(step);
-  };
-  step(start);
+    if (label.dataset.state !== version.state) {
+      label.dataset.state = version.state;
+      paths[lane]!.dataset.state = version.state;
+    }
+  }
+  write(sent, String(now.sent));
+  write(answered, String(now.answered));
+  for (const [index, step] of steps.entries()) {
+    step.classList.toggle('quiet', now.step >= 0 && index !== now.step);
+  }
 }
 
-again.addEventListener('click', run);
-function allowMotion(): void {
-  again.hidden = still.matches;
+let time = 0;
+let last = 0;
+let request = 0;
+let visible = false;
+let paused = false;
+
+function tick(now: number): void {
+  // After a pause, the demo continues where it was.
+  time += Math.min(0.1, (now - last) / 1000);
+  last = now;
+  show(time);
+  request = requestAnimationFrame(tick);
 }
-still.addEventListener('change', allowMotion);
-allowMotion();
-if (!still.matches) run();
+
+function update(): void {
+  cancelAnimationFrame(request);
+  pause.hidden = still.matches;
+  pause.textContent = paused ? 'Play' : 'Pause';
+  if (still.matches || paused || !visible) return;
+  last = performance.now();
+  request = requestAnimationFrame(tick);
+}
+
+pause.addEventListener('click', () => {
+  paused = !paused;
+  update();
+});
+still.addEventListener('change', update);
+new IntersectionObserver(([entry]) => {
+  visible = entry!.isIntersecting;
+  update();
+}).observe(demo);
+
+if (!still.matches) show(time);
+update();
 root.classList.remove('wait');

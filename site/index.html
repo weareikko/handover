@@ -23,206 +23,156 @@
     <script type="module" src="/main.ts"></script>
   </head>
   <body>
-    <main>
-      <div class="first">
-        <header class="grid head">
-          <div class="intro">
-            <h1>handover</h1>
-            <p>
-              Reloads a Node.js server with no lost request. The new version starts, takes the
-              traffic, and only then the old version leaves.
-            </p>
-          </div>
-          <div>
-            <h2>Features</h2>
-            <ul>
-              <li>No change in the app</li>
-              <li>No dependency</li>
-              <li>One or more processes</li>
-              <li>New code at each reload</li>
-              <li>New environment file</li>
-              <li>New Node.js version</li>
-              <li>Restart after a crash</li>
-              <li>Exit code for deploys</li>
-            </ul>
-          </div>
-          <div>
-            <h2>Install</h2>
-            <code>npm install @weareikko/handover</code>
-            <p>Node.js 22.12 or later, on Linux or macOS.</p>
-          </div>
-          <div>
-            <h2>Start</h2>
-            <code>npx handover dist/index.js <span>--pidfile app.pid</span></code>
-            <p>Supervisor or systemd keeps this command alive.</p>
-          </div>
-          <div>
-            <h2>Reload</h2>
-            <code>npx handover reload <span>--pidfile app.pid</span></code>
-            <p>Exits with 0 when the new version is in service, with 1 when it is not.</p>
-          </div>
-          <nav aria-labelledby="links">
-            <h2 id="links">Links</h2>
-            <ul>
-              <li><a href="https://github.com/weareikko/handover#readme">Documentation</a></li>
-              <li><a href="https://github.com/weareikko/handover">GitHub</a></li>
-              <li><a href="https://www.npmjs.com/package/@weareikko/handover">npm</a></li>
-              <li>
-                <a href="https://github.com/weareikko/handover/blob/main/CHANGELOG.md">Changelog</a>
-              </li>
-            </ul>
-          </nav>
-        </header>
-
-        <div class="grid">
-          <div class="wide">
-            <p>
-              Each digit is a request.<br />1 is an answer of the old version.<br />2 is an answer
-              of the new version.
-            </p>
-            <p>This is a drawing, not a measurement.</p>
-          </div>
-          <div class="wide">
-            <h2>The new version starts</h2>
-            <p
-              class="flow"
-              role="img"
-              aria-label="The old version answers, then both versions, then only the new version. Every request has an answer.">
-              <!-- reloaded -->
-            </p>
-          </div>
-          <div class="wide">
-            <h2>The new version does not start</h2>
-            <p
-              class="flow"
-              role="img"
-              aria-label="The old version continues to answer. Every request has an answer.">
-              <!-- refused -->
-            </p>
-          </div>
-        </div>
-
-        <div class="grid controls">
-          <div class="wide"><button type="button" id="theme" hidden>Night</button></div>
-          <div class="wide"><button type="button" id="again" hidden>Reload again</button></div>
-        </div>
+    <header class="grid">
+      <h1>handover</h1>
+      <div class="content">
+        <p class="text">
+          <b>Reloads a Node.js server with no lost request.</b> The new version starts, takes the
+          traffic, and only then the old version leaves. It is a small command for an app that
+          Supervisor or systemd keeps alive.
+        </p>
       </div>
+      <button type="button" id="theme" hidden>Dark</button>
+    </header>
 
-      <section class="grid cells">
-        <h2 class="wide title">During a reload</h2>
-        <p>The new version starts. It has 20 seconds to listen on the port.</p>
-        <p>It takes the new connections. The old version receives no more.</p>
-        <p>The old version finishes its requests. It has 10 seconds.</p>
-        <p>The old version stops. A plain restart starts with this step.</p>
+    <main>
+      <div
+        id="demo"
+        class="mono"
+        role="img"
+        aria-label="Requests go to version 1. Version 2 starts, then takes each new request. Version 1 finishes its own requests and leaves. Every request has an answer.">
+        <!-- demo -->
+      </div>
+      <ol id="steps" class="grid">
+        <li><b>Start.</b> The new version starts beside the old one.</li>
+        <li><b>Listen.</b> The new version takes each new request.</li>
+        <li><b>Finish.</b> The old version answers the requests that it has.</li>
+        <li><b>Leave.</b> The old version stops. No request is lost.</li>
+      </ol>
+      <div class="controls"><button type="button" id="pause" hidden>Pause</button></div>
+
+      <section class="grid">
+        <h2>Commands</h2>
+        <div class="content commands">
+          <div>
+            <code>npm install @weareikko/handover</code>
+            <p class="text">Node.js 22.12 or later, on Linux or macOS.</p>
+          </div>
+          <div>
+            <code>npx handover dist/index.js <span>--pidfile app.pid</span></code>
+            <p class="text">Starts the app. Give this command to Supervisor or systemd.</p>
+          </div>
+          <div>
+            <code>npx handover reload <span>--pidfile app.pid</span></code>
+            <p class="text">
+              Reloads the app after a deploy. Exits with 0 when the new version is in service, and
+              with 1 when it is not.
+            </p>
+          </div>
+        </div>
       </section>
 
       <section class="grid">
-        <div class="wide">
-          <h2>Performance</h2>
-          <p>
+        <h2>Features</h2>
+        <ul class="content features">
+          <li>When the new version does not start, the old one stays in service.</li>
+          <li>The app does not change, and handover has no dependency.</li>
+          <li>Each reload reads the code and the environment file again.</li>
+          <li>A reload can change the version of Node.js.</li>
+          <li>One or more processes share the port.</li>
+          <li>A process that crashes starts again.</li>
+        </ul>
+      </section>
+
+      <section class="grid">
+        <h2>Performance</h2>
+        <div class="content">
+          <dl class="pairs">
+            <dt><b>0 of 17,696</b></dt>
+            <dd>Requests lost in 5 reloads at full load, 100 connections</dd>
+            <dt><b>0 of 96,475</b></dt>
+            <dd>Requests lost in 3 deploys under a lighter load</dd>
+            <dt><b>0 of 6,773</b></dt>
+            <dd>Requests lost with a version that does not start, 20 connections</dd>
+            <dt><b>About 250</b></dt>
+            <dd>Requests per second with 1 process</dd>
+            <dt><b>About 400</b></dt>
+            <dd>Requests per second with 2 processes</dd>
+            <dt><b>266</b></dt>
+            <dd>Requests per second for the same app on Node.js alone</dd>
+            <dt><b>About 60 MB</b></dt>
+            <dd>Memory of handover itself</dd>
+          </dl>
+          <p class="text">
             Measured with one small app on Node.js 24, behind Nginx, on a test server with two
-            processors. Reloads and deploys are with handover 0.0.3.
+            processors. Reloads and deploys are with handover 0.0.3. The requests per second come
+            from short runs and depend on the app.
           </p>
-          <p>The requests per second come from short runs and depend on the app.</p>
         </div>
-        <dl class="rows">
-          <div>
-            <dt class="wide">5 reloads at full load, 100 connections</dt>
-            <dd class="wide">0 of 17,696 requests lost</dd>
-          </div>
-          <div>
-            <dt class="wide">3 deploys under a lighter load</dt>
-            <dd class="wide">0 of 96,475 requests lost</dd>
-          </div>
-          <div>
-            <dt class="wide">A version that does not start, 20 connections</dt>
-            <dd class="wide">0 of 6,773 requests lost</dd>
-          </div>
-          <div class="space">
-            <dt class="wide">1 process</dt>
-            <dd class="wide">About 250 requests per second</dd>
-          </div>
-          <div>
-            <dt class="wide">2 processes</dt>
-            <dd class="wide">About 400 requests per second</dd>
-          </div>
-          <div>
-            <dt class="wide">The same app on Node.js alone</dt>
-            <dd class="wide">266 requests per second</dd>
-          </div>
+      </section>
 
-          <div class="space">
-            <dt class="wide">Memory of handover itself</dt>
-            <dd class="wide">About 60 MB</dd>
-          </div>
+      <section class="grid">
+        <h2>Options</h2>
+        <dl class="content pairs options">
+          <dt><code>--cwd</code></dt>
+          <dd>Directory of the app. Follows a symbolic link at each reload.</dd>
+          <dt><code>--pidfile</code></dt>
+          <dd>Where to write the process ID, for the reload.</dd>
+          <dt><code>--dotenv</code></dt>
+          <dd>Environment file.</dd>
+          <dt><code>--node</code></dt>
+          <dd>Node.js binary of the app. By default, the one of handover.</dd>
+          <dt><code>--workers</code></dt>
+          <dd>Number of app processes. By default, 1.</dd>
+          <dt><code>--start-timeout</code></dt>
+          <dd>Time for a new process to listen. By default, 20 seconds.</dd>
+          <dt><code>--drain-timeout</code></dt>
+          <dd>Time to finish the requests, before <code>SIGTERM</code>. By default, 10 seconds.</dd>
+          <dt><code>--stop-timeout</code></dt>
+          <dd>
+            Time between <code>SIGTERM</code> and <code>SIGKILL</code>. By default, 10 seconds.
+          </dd>
         </dl>
       </section>
 
       <section class="grid">
-        <h2 class="wide">Options</h2>
-        <dl class="rows options">
-          <div>
-            <dt>--cwd</dt>
-            <dd>Current directory</dd>
-            <dd class="wide">Directory of the app. A symbolic link is followed at each reload.</dd>
-          </div>
-          <div>
-            <dt>--pidfile</dt>
-            <dd>No file</dd>
-            <dd class="wide">Where to write the process ID, for the reload.</dd>
-          </div>
-          <div>
-            <dt>--dotenv</dt>
-            <dd>No file</dd>
-            <dd class="wide">Environment file, read again at each reload.</dd>
-          </div>
-          <div>
-            <dt>--node</dt>
-            <dd>Same as handover</dd>
-            <dd class="wide">Node.js binary of the app, read again at each reload.</dd>
-          </div>
-          <div>
-            <dt>--workers</dt>
-            <dd>1</dd>
-            <dd class="wide">Number of app processes.</dd>
-          </div>
-          <div>
-            <dt>--start-timeout</dt>
-            <dd>20 seconds</dd>
-            <dd class="wide">Time for a new process to listen.</dd>
-          </div>
-          <div>
-            <dt>--drain-timeout</dt>
-            <dd>10 seconds</dd>
-            <dd class="wide">Time for an old process to finish, before SIGTERM.</dd>
-          </div>
-          <div>
-            <dt>--stop-timeout</dt>
-            <dd>10 seconds</dd>
-            <dd class="wide">Time between SIGTERM and SIGKILL.</dd>
-          </div>
-        </dl>
+        <h2>Limits</h2>
+        <div class="content">
+          <ul class="features">
+            <li>
+              <b>Long connections are cut.</b> A WebSocket or an event stream ends with the old
+              version.
+            </li>
+            <li>
+              <b>Listening is not healthy.</b> An app that listens, then fails, is not detected.
+            </li>
+            <li>
+              <b>Two versions run together</b> for a moment. The database and the memory must allow
+              it.
+            </li>
+            <li>
+              <b>A killed process loses its requests.</b> Only reloads and stops are graceful.
+            </li>
+          </ul>
+          <p><a href="https://github.com/weareikko/handover#limits">All the limits</a></p>
+        </div>
       </section>
 
-      <section class="grid cells">
-        <div class="wide title">
-          <h2>Limits</h2>
-          <p>
-            <a href="https://github.com/weareikko/handover#limits">All the limits</a>
-          </p>
-        </div>
-        <p>A WebSocket, an event stream or a request longer than the drain time is cut.</p>
-        <p>Started means that the app listens. An app that listens, then fails, is not detected.</p>
-        <p>Two versions run together for a moment. The database and the memory must allow it.</p>
-        <p>A killed process loses its requests. Only reloads and stops are graceful.</p>
+      <section class="grid">
+        <h2>Links</h2>
+        <ul class="content links">
+          <li><a href="https://github.com/weareikko/handover#readme">Documentation</a></li>
+          <li><a href="https://github.com/weareikko/handover">GitHub</a></li>
+          <li><a href="https://www.npmjs.com/package/@weareikko/handover">npm</a></li>
+          <li>
+            <a href="https://github.com/weareikko/handover/blob/main/CHANGELOG.md">Changelog</a>
+          </li>
+        </ul>
       </section>
     </main>
 
     <footer class="grid">
-      <p class="wide"><a href="https://www.ikko.fr">ikko</a></p>
-      <p class="wide">
-        <a href="https://github.com/weareikko/handover/blob/main/LICENSE">MIT License</a>
-      </p>
+      <p class="content">MIT license, by <a href="https://www.ikko.fr">ikko</a></p>
     </footer>
   </body>
 </html>

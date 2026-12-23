@@ -20,7 +20,7 @@
 - `src/pidfile.ts`: PID file, status file (`<pidfile>.status`) and `requestReload()`.
 - `src/preload.ts`: code loaded in each app process with `--import`; delays `closeIdleConnections()`.
 - `src/config.ts`: argv. `src/cli.ts`: `main(argv, runtime)`, help and version. `src/errors.ts`: errors with a hint.
-- `site/`: the landing page, not in the npm package. One font size, black and white, six columns: keep it so. `requests.ts` writes the text of the demo, `main.ts` plays it and changes the theme. The options, the limits and the examples repeat the README: change both.
+- `site/`: the landing page, not in the npm package. One font size, two weights, black and white, four columns: keep it so. `demo.ts` gives each frame of the demo, `main.ts` plays it and changes the theme. The options, the limits and the examples repeat the README: change both.
 
 ## Rules that the tests protect
 

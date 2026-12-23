@@ -1,11 +1,14 @@
-/* One font, one weight, one size, one line height. The grid gives the order; an underline is a link. */
+/* One size and one line height, two weights, two families. The grid gives the order; an underline is a link. */
 :root {
   color-scheme: light dark;
   --paper: light-dark(#fff, #0b0b0b);
   --ink: light-dark(#000, #ededed);
-  --size: clamp(13px, 0.95vw, 18px);
-  --line: round(1.25 * var(--size), 1px);
-  --edge: 16px;
+  --quiet: light-dark(#6b6b6b, #949494);
+  --hair: light-dark(#b5b5b5, #555);
+  --size: 16px;
+  --line: 24px;
+  --gap: 24px;
+  --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 }
 :root[data-theme='light'] {
   color-scheme: light;
@@ -26,21 +29,38 @@ html {
   background: var(--paper);
 }
 body {
-  padding: var(--edge);
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: calc(2 * var(--line)) var(--gap);
   color: var(--ink);
   font:
     400 var(--size) / var(--line) 'Helvetica Neue',
     Helvetica,
     Arial,
     sans-serif;
-  font-variant-numeric: tabular-nums;
 }
 h1,
 h2,
-button,
-code {
+button {
   font: inherit;
   color: inherit;
+}
+h1,
+h2,
+b {
+  font-weight: 700;
+}
+/* The x-height of the text, so that both families look the same size */
+code,
+.mono {
+  font-family: var(--mono);
+  font-size: 1em;
+  font-size-adjust: 0.52;
+}
+p code,
+dt code,
+dd code {
+  line-height: 1;
 }
 ul,
 ol {
@@ -66,57 +86,137 @@ button:hover {
   outline-offset: 2px;
 }
 
-/* Six columns. The gutter is the right padding of each cell, so that every text starts on a column. */
+/* Four columns: the title on the first, its content on the three others */
 .grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  row-gap: var(--line);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: var(--gap);
 }
-.grid > * {
-  padding-right: var(--edge);
+.grid > .content {
+  grid-column: 2 / -1;
 }
-.wide {
-  grid-column: span 2;
+section,
+footer {
+  margin-top: calc(3 * var(--line));
 }
-div > :is(h1, h2) + *,
-nav > h2 + * {
-  margin-top: var(--line);
+.text {
+  max-width: 36em;
 }
-.grid > * {
-  margin-top: 0;
-}
-code {
-  display: block;
-  overflow-wrap: break-word;
-  user-select: all;
-}
-code span {
-  white-space: nowrap;
-}
-div:not(.grid) > :is(p, code) + p {
+.content:not(ul, dl) > * + * {
   margin-top: var(--line);
 }
 
-/* The first screen */
-.first {
+header {
+  position: relative;
+}
+#theme {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+header .text {
+  padding-right: 3em;
+}
+
+.commands code {
+  display: block;
+  user-select: all;
+  overflow-wrap: break-word;
+}
+.commands span {
+  white-space: nowrap;
+}
+.pairs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: var(--gap);
+}
+.pairs > :nth-child(even) {
+  grid-column: span 2;
+}
+.links {
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: calc(3 * var(--line));
-  min-height: calc(100svh - 2 * var(--edge));
+  flex-wrap: wrap;
+  gap: 0 var(--gap);
 }
-.flow {
-  height: calc(14 * var(--line));
-  overflow: hidden;
-  font-kerning: none; /* Each digit has the same width */
-  overflow-wrap: anywhere;
-  word-break: break-all;
+.features {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--line) var(--gap);
 }
-.rest {
-  visibility: hidden;
+
+/* The demo */
+#demo {
+  position: relative;
+  container-type: size;
+  height: calc(9 * var(--line));
+  margin-top: calc(2 * var(--line));
 }
-/* Before the script starts the demo. The text comes back by itself if the script does not load. */
-.wait .flow {
+#demo svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+#demo path {
+  fill: none;
+  stroke: var(--hair);
+  vector-effect: non-scaling-stroke;
+  transition: opacity 0.6s;
+}
+#demo path[data-state='starting'] {
+  stroke-dasharray: 2 4;
+}
+#demo [data-state='gone'] {
+  opacity: 0;
+}
+#demo p {
+  position: absolute;
+  white-space: nowrap;
+}
+.end {
+  top: calc(50% - 1.25 * var(--line));
+  left: 0;
+  line-height: calc(1.25 * var(--line));
+}
+.end:last-of-type {
+  right: 0;
+  left: auto;
+  text-align: right;
+}
+.version {
+  top: calc(24% - 1.5 * var(--line));
+  left: 40%;
+  transition: opacity 0.6s;
+}
+.version ~ .version {
+  top: calc(76% + 0.5 * var(--line));
+}
+.version::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 0.5em;
+  border: 1px solid;
+  background: currentColor;
+  transition: background-color 0.3s;
+}
+.version[data-state='starting']::before {
+  background: none;
+}
+#demo i {
+  position: absolute;
+  top: -3.5px;
+  left: -3.5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+/* Before the script starts the demo. The drawing comes back by itself if the script does not load. */
+.wait #demo {
   animation: 3s step-end wait;
 }
 @keyframes wait {
@@ -124,98 +224,68 @@ div:not(.grid) > :is(p, code) + p {
     visibility: hidden;
   }
 }
-.controls {
-  min-height: var(--line);
-}
-
-section {
-  margin-top: calc(6 * var(--line));
-}
-.rows {
-  grid-column: 3 / -1;
-  padding: 0;
-}
-.rows > div {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-.rows > div > * {
-  padding-right: var(--edge);
-}
-.rows .space {
+#steps {
   margin-top: var(--line);
 }
-footer {
-  margin-top: calc(6 * var(--line));
+#steps > li {
+  transition: color 0.4s;
+}
+#steps > .quiet {
+  color: var(--quiet);
+}
+.controls {
+  min-height: var(--line);
+  margin-top: var(--line);
 }
 
-/* Tablet: the same six columns, each text on two of them */
-@media (max-width: 1000px) {
-  .head > *,
-  .cells > * {
-    grid-column: span 2;
-  }
-  .cells > .title {
-    grid-row: span 2;
-  }
-  .flow {
-    height: calc(18 * var(--line));
+@media (max-width: 860px) {
+  #steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: var(--line);
   }
 }
-
+@media (max-width: 640px) {
+  :root {
+    --gap: 16px;
+  }
+  body {
+    padding-block: var(--line);
+  }
+  .grid:not(#steps) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--line);
+  }
+  .grid > .content {
+    grid-column: auto;
+  }
+  header.grid {
+    row-gap: 0;
+  }
+  header .text {
+    padding: 0;
+  }
+  .features {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: calc(0.5 * var(--line));
+  }
+  .options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .options > :nth-child(even) {
+    grid-column: auto;
+  }
+  .options dd + dt {
+    margin-top: calc(0.5 * var(--line));
+  }
+  .version {
+    left: 37%;
+  }
+}
 /* A finger needs more room than a pointer */
 @media (pointer: coarse) {
-  nav li + li {
-    margin-top: var(--line);
-  }
   button {
-    margin: calc(-1 * var(--line)) 0;
-    padding: var(--line) var(--line) var(--line) 0;
-  }
-}
-
-/* Phone: two columns */
-@media (max-width: 700px) {
-  :root {
-    --size: 15px;
-  }
-  .grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .head > *,
-  .cells > * {
-    grid-column: auto;
-  }
-  .wide,
-  .head > .intro,
-  .rows,
-  .cells > .title {
-    grid-column: 1 / -1;
-  }
-  .rows > div {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .rows > div > .wide {
-    grid-column: auto;
-  }
-  .options > div > .wide {
-    grid-column: 1 / -1;
-  }
-  .rows > div + div {
-    margin-top: var(--line);
-  }
-  .controls > *,
-  footer > .wide {
-    grid-column: auto;
-  }
-  .cells > .title {
-    grid-row: auto;
-  }
-  .flow {
-    height: calc(14 * var(--line));
-  }
-  section,
-  footer {
-    margin-top: calc(4 * var(--line));
+    margin: calc(-0.5 * var(--line)) 0;
+    padding: calc(0.5 * var(--line)) 0 calc(0.5 * var(--line)) 0;
+    min-width: calc(2 * var(--line));
   }
 }
