@@ -151,6 +151,20 @@ import { requestReload } from '@weareikko/handover';
 await requestReload('/srv/app/app.pid', 60_000);
 ```
 
+## Agent skill
+
+The package ships the `handover` [agent skill](https://agentskills.io) in [`skills/handover/SKILL.md`](skills/handover/SKILL.md). It teaches coding agents to add `handover` to a project, to write the service and the deploy script, and to diagnose a failed reload. Install it from GitHub:
+
+```sh
+npx skills add weareikko/handover
+```
+
+Or link the skills of your dependencies into your project, so that the skill matches the installed version:
+
+```sh
+npx skills sync
+```
+
 ## Contributing
 
 Each pull request adds a [changelog fragment](https://github.com/weareikko/changelog) in `.changelog/`. Each merge into `main` releases what the fragments describe. `npm run check` runs all the checks.
