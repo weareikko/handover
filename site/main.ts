@@ -1,4 +1,4 @@
-import { frame, place } from './demo.js';
+import { frame } from './demo.js';
 
 const root = document.documentElement;
 const dark = matchMedia('(prefers-color-scheme: dark)');
@@ -29,8 +29,8 @@ theme.hidden = false;
 
 const demo = document.querySelector<HTMLElement>('#demo')!;
 const pause = document.querySelector<HTMLButtonElement>('#pause')!;
-const sent = demo.querySelector('#sent')!;
-const answered = demo.querySelector('#answered')!;
+const all = demo.querySelectorAll('.all');
+const half = demo.querySelectorAll('.half');
 const dots = [...demo.querySelectorAll('i')];
 const paths = [...demo.querySelectorAll('path')];
 const versions = [...demo.querySelectorAll<HTMLElement>('.version')];
@@ -46,7 +46,9 @@ function show(time: number): void {
   for (const [index, dot] of dots.entries()) {
     const position = now.dots[index];
     dot.hidden = !position;
-    if (position) dot.style.translate = place(position);
+    if (!position) continue;
+    dot.style.setProperty('--u', position.u.toFixed(4));
+    dot.style.setProperty('--v', position.v.toFixed(4));
   }
   for (const [lane, version] of now.versions.entries()) {
     const label = versions[lane]!;
@@ -60,8 +62,10 @@ function show(time: number): void {
       paths[lane]!.dataset.state = version.state;
     }
   }
-  write(sent, String(now.sent));
-  write(answered, String(now.answered));
+  write(all[0]!, String(now.sent));
+  write(all[1]!, String(now.answered));
+  write(half[0]!, String(now.half.sent));
+  write(half[1]!, String(now.half.answered));
   for (const [index, step] of steps.entries()) {
     step.classList.toggle('quiet', now.step >= 0 && index !== now.step);
   }

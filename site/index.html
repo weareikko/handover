@@ -2,11 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>handover</title>
     <meta name="description" content="Reloads a Node.js server with no lost request." />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)" />
+    <link rel="canonical" href="https://handover.ikko.dev/" />
+    <meta property="og:url" content="https://handover.ikko.dev/" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="handover" />
     <meta property="og:description" content="Reloads a Node.js server with no lost request." />
@@ -43,26 +45,28 @@
     </header>
 
     <main>
-      <div
-        id="demo"
-        class="mono"
-        role="img"
-        aria-label="Requests go to version 1. Version 2 starts, then takes each new request. Version 1 finishes its own requests and leaves. Every request has an answer.">
-        <!-- demo -->
+      <div class="reload">
+        <div
+          id="demo"
+          class="mono"
+          role="img"
+          aria-label="Requests go to version 1. Version 2 starts, then takes each new request. Version 1 finishes its own requests and leaves. Every request has an answer.">
+          <!-- demo -->
+        </div>
+        <ol id="steps">
+          <li><b>Start.</b> The new version starts beside the old one.</li>
+          <li><b>Listen.</b> The new version takes each new request.</li>
+          <li><b>Finish.</b> The old version answers its requests.</li>
+          <li><b>Leave.</b> The old version stops. No request is lost.</li>
+        </ol>
+        <div class="controls"><button type="button" id="pause" hidden>Pause</button></div>
       </div>
-      <ol id="steps" class="grid">
-        <li><b>Start.</b> The new version starts beside the old one.</li>
-        <li><b>Listen.</b> The new version takes each new request.</li>
-        <li><b>Finish.</b> The old version answers its requests.</li>
-        <li><b>Leave.</b> The old version stops. No request is lost.</li>
-      </ol>
-      <div class="controls"><button type="button" id="pause" hidden>Pause</button></div>
 
       <section class="grid">
         <h2>Commands</h2>
         <div class="content commands">
           <div>
-            <code>npm install @weareikko/handover</code>
+            <code>npm install <span>@weareikko/handover</span></code>
             <p class="text">Node.js 22.12 or later, on Linux or macOS.</p>
           </div>
           <div>
@@ -107,7 +111,7 @@
             <dd>Requests per second with 2 processes</dd>
             <dt><b>266</b></dt>
             <dd>Requests per second for the same app on Node.js alone</dd>
-            <dt><b>About 60 MB</b></dt>
+            <dt><b>About 65 MB</b></dt>
             <dd>Memory of handover itself</dd>
           </dl>
           <p class="text">

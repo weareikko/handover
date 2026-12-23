@@ -19,7 +19,7 @@ const TRAVEL = 1.2;
 const CHOICE = 0.3;
 /** The old version still has the requests of the last seconds before the new one listens. */
 const LAST = 2.6;
-/** Requests on the way at the same time, at most. */
+/** Requests on the way at the same time, at most. An even number: see `half`. */
 export const DOTS = 20;
 /** The frame that shows the whole idea. */
 export const STILL = LISTEN + 2.1;
@@ -31,13 +31,23 @@ const LANES = [0.24, 0.76] as const;
 
 export type State = 'starting' | 'running' | 'finishing' | 'gone';
 
+interface Dot {
+  /** Along the flow. */
+  u: number;
+  /** Across the flow. */
+  v: number;
+}
+
 export interface Frame {
-  dots: { x: number; y: number }[];
+  /** A request keeps its place in the list, so that a style can apply to one in two. */
+  dots: (Dot | undefined)[];
   versions: { name: string; state: State }[];
   /** The current step of the reload, -1 before the first one. */
   step: number;
   sent: number;
   answered: number;
+  /** The same counts for one request in two: a narrow screen shows only these. */
+  half: { sent: number; answered: number };
 }
 
 /** A number from 0 to 1 that is always the same for a request. */
@@ -46,8 +56,12 @@ function noise(index: number): number {
   return value - Math.floor(value);
 }
 
-function height(x: number, lane: number): number {
-  const side = Math.min(x, 1 - x);
+function modulo(value: number, by: number): number {
+  return ((value % by) + by) % by;
+}
+
+function across(u: number, lane: number): number {
+  const side = Math.min(u, 1 - u);
   const t = Math.min(1, Math.max(0, (side - FORK) / (LANE - FORK)));
   return 0.5 + ((LANES[lane] ?? 0.5) - 0.5) * t * t * (3 - 2 * t);
 }
@@ -86,22 +100,18 @@ function state(version: number, time: number): State {
 
 export function frame(time: number): Frame {
   const last = Math.floor(time / INTERVAL);
-  const dots = [];
-  let answered = 0;
-  for (let index = last - 40; index <= last; index++) {
+  const dots = Array.from<Dot | undefined>({ length: DOTS });
+  for (let index = last - DOTS + 1; index <= last; index++) {
     const { start, arrival, departure, end, lane } = request(index);
-    if (time >= end) {
-      answered++;
-      continue;
-    }
-    const slot = 0.4 + ((((index % 8) + 8) % 8) / 7) * 0.2;
+    if (time >= end) continue;
+    const slot = 0.4 + (modulo(index, 8) / 7) * 0.2;
     const go = Math.min(1, (time - start) / TRAVEL);
     const back = Math.max(0, (time - departure) / TRAVEL);
-    const x =
+    const u =
       time < arrival
         ? slot * Math.sin((go * Math.PI) / 2)
         : slot + (1 - slot) * (1 - Math.cos((back * Math.PI) / 2));
-    dots.push({ x, y: height(x, lane) });
+    dots[modulo(index, DOTS)] = { u, v: across(u, lane) };
   }
 
   const current = reloads(time);
@@ -120,32 +130,52 @@ export function frame(time: number): Frame {
   else if (phase < LISTEN + 2.4) step = 1;
   else if (phase < LEAVE) step = 2;
 
-  // The count starts at 40, so that it is never negative.
-  return { dots, versions, step, sent: last + 40, answered: last - 41 + answered + 40 };
+  // The counts start at 40, so that they are never negative.
+  const sent = last + 40;
+  const sentHalf = Math.floor(last / 2) + 40;
+  return {
+    dots,
+    versions,
+    step,
+    sent,
+    answered: sent - dots.filter(Boolean).length,
+    half: {
+      sent: sentHalf,
+      answered: sentHalf - dots.filter((dot, index) => dot && index % 2 === 0).length,
+    },
+  };
 }
 
-export function place({ x, y }: { x: number; y: number }): string {
-  return `${(x * 100).toFixed(2)}cqw ${(y * 100).toFixed(2)}cqh`;
+function counter(name: string, all: number, half: number): string {
+  return `<p class="end">${name}<br /> <span class="all">${all}</span><span class="half">${half}</span></p>`;
 }
 
-/** The HTML of a frame, for the build. */
+/** The style that places the dots of a frame, for the build. The security policy accepts no style attribute. */
+export function positions(time: number): string {
+  return frame(time)
+    .dots.map((dot, index) =>
+      dot
+        ? `#demo i:nth-of-type(${index + 1}){--u:${dot.u.toFixed(4)};--v:${dot.v.toFixed(4)}}`
+        : '',
+    )
+    .join('');
+}
+
+/** The HTML of a frame, for the build. The style draws it from left to right, or from top to bottom. */
 export function draw(time: number): string {
-  const { dots, versions, sent, answered } = frame(time);
+  const { dots, versions, sent, answered, half } = frame(time);
   return [
-    '<svg viewBox="0 0 100 100" preserveAspectRatio="none">',
+    '<svg viewBox="0 0 100 100" preserveAspectRatio="none"><g>',
     ...versions.map(
       (version, lane) => `<path data-state="${version.state}" d="${lanePath(lane)}" />`,
     ),
-    '</svg>',
-    `<p class="end">requests<br /><span id="sent">${sent}</span></p>`,
+    '</g></svg>',
+    counter('requests', sent, half.sent),
     ...versions.map(
       (version) =>
         `<p class="version" data-state="${version.state}"><b>${version.name}</b> <span>${version.state}</span></p>`,
     ),
-    `<p class="end">answers<br /><span id="answered">${answered}</span></p>`,
-    ...Array.from({ length: DOTS }, (_, index) => {
-      const dot = dots[index];
-      return dot ? `<i style="translate: ${place(dot)}"></i>` : '<i hidden></i>';
-    }),
+    counter('answers', answered, half.answered),
+    ...dots.map((dot) => (dot ? '<i></i>' : '<i hidden></i>')),
   ].join('');
 }
