@@ -19,7 +19,6 @@ export default defineConfig({
       entry: {
         cli: './src/cli.ts',
         index: './src/index.ts',
-        preload: './src/preload.ts',
       },
       formats: ['es'],
       fileName: (_format, entryName) => `${entryName}.js`,
@@ -40,7 +39,7 @@ export default defineConfig({
       reporter: ['text', 'json-summary', 'lcov'],
       reportsDirectory: './coverage',
       include: ['src/**/*.ts'],
-      exclude: ['src/**/*.test.ts', 'src/**/*.d.ts', 'src/test-utils.ts', 'src/preload.ts'],
+      exclude: ['src/**/*.test.ts', 'src/**/*.d.ts', 'src/test-utils.ts'],
       thresholds: {
         statements: 100,
         branches: 98,

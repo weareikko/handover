@@ -1,7 +1,15 @@
 /** Runs the built command with real processes and real connections. */
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { request } from 'node:http';
 import { type AddressInfo, createServer } from 'node:net';
 import { join } from 'node:path';
@@ -9,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeDirectory } from './test-utils.js';
 
-const BIN = fileURLToPath(new URL('../bin/handover.js', import.meta.url));
+const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
+const BIN = join(PACKAGE, 'bin/handover.js');
 
 const APP = `
 import { createServer } from 'node:http';
@@ -28,6 +37,19 @@ setInterval(() => {}, 1000);
 let directory: string;
 let port: number;
 let app: ChildProcess;
+
+function run(bin: string): Promise<void> {
+  const options = ['--cwd', 'current', '--pidfile', 'app.pid', '--dotenv', '.env'];
+  options.push('--drain-timeout', '3', '--', String(port));
+  app = spawn(process.execPath, [bin, 'app.mjs', ...options], { cwd: directory });
+  return vi.waitFor(() => void readFileSync(join(directory, 'app.pid')), { timeout: 10_000 });
+}
+
+async function stop(): Promise<void> {
+  if (app.exitCode !== null || app.signalCode !== null) return;
+  app.kill('SIGTERM');
+  await once(app, 'exit');
+}
 
 function release(name: string, { source = APP, color = 'blue' } = {}): void {
   const path = join(directory, 'releases', name);
@@ -72,17 +94,11 @@ beforeEach(async () => {
   directory = makeDirectory();
   port = await freePort();
   release('v1');
-  const options = ['--cwd', 'current', '--pidfile', 'app.pid', '--dotenv', '.env'];
-  options.push('--drain-timeout', '3', '--', String(port));
-  app = spawn(process.execPath, [BIN, 'app.mjs', ...options], { cwd: directory });
-  await vi.waitFor(() => readFileSync(join(directory, 'app.pid')), { timeout: 10_000 });
+  await run(BIN);
 });
 
 afterEach(async () => {
-  if (app.exitCode === null && app.signalCode === null) {
-    app.kill('SIGTERM');
-    await once(app, 'exit');
-  }
+  await stop();
   rmSync(directory, { recursive: true, force: true });
 });
 
@@ -96,6 +112,19 @@ describe('handover', () => {
     release('v3');
     await expect(reload()).resolves.toBe(0);
     await expect(get()).resolves.toMatch(/^v3 blue /);
+  });
+
+  it('still reloads when the release that contains handover is deleted', async () => {
+    await stop();
+    const installed = join(directory, 'installed');
+    for (const path of ['bin', 'dist', 'package.json']) {
+      cpSync(join(PACKAGE, path), join(installed, path), { recursive: true });
+    }
+    await run(join(installed, 'bin/handover.js'));
+    rmSync(installed, { recursive: true });
+    release('v2');
+    await expect(reload()).resolves.toBe(0);
+    await expect(get()).resolves.toMatch(/^v2 /);
   });
 
   it('keeps the old version when the new one does not start', async () => {

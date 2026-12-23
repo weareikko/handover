@@ -1,12 +1,8 @@
 import cluster from 'node:cluster';
-import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { StartConfig } from './config.js';
 import { removePid, writePid, writeStatus } from './pidfile.js';
+import { PRELOAD } from './preload.js';
 import { Supervisor, type WorkerLike } from './supervisor.js';
-
-// Not `new URL('./preload.js', import.meta.url)`: Vite replaces it with the content of the file.
-const PRELOAD = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), 'preload.js')).href;
 
 export interface StartRuntime {
   log: (message: string) => void;
