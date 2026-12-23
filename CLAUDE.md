@@ -11,6 +11,7 @@
 - Tests: `npm test` (builds first: the integration tests run `bin/handover.js` from `dist/`)
 - Coverage: `npm run test:ci`
 - Build: `npm run build`
+- Landing page: `npm run site:dev`, `npm run site:build` (to `site/dist/`)
 
 ## Architecture map
 
@@ -19,6 +20,7 @@
 - `src/pidfile.ts`: PID file, status file (`<pidfile>.status`) and `requestReload()`.
 - `src/preload.ts`: code loaded in each app process with `--import`; delays `closeIdleConnections()`.
 - `src/config.ts`: argv. `src/cli.ts`: `main(argv, runtime)`, help and version. `src/errors.ts`: errors with a hint.
+- `site/`: the landing page, not in the npm package. `scene.ts` is the model and the drawing of the demo, `main.ts` its controls. The options, the limits and the examples repeat the README: change both.
 
 ## Rules that the tests protect
 
