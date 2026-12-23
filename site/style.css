@@ -1,4 +1,42 @@
 /* One size and one line height, two weights, two families. The grid gives the order; an underline is a link. */
+@font-face {
+  font-family: Inter;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/inter.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono.woff2') format('woff2');
+}
+/* The system fonts with the width and the height of the two others: nothing moves when these load */
+@font-face {
+  font-family: 'Inter fallback';
+  font-weight: 400;
+  src: local('Arial'), local('Liberation Sans');
+  size-adjust: 106.9%;
+  ascent-override: 90.6%;
+  descent-override: 22.6%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Inter fallback';
+  font-weight: 700;
+  src: local('Arial Bold'), local('Liberation Sans Bold');
+  size-adjust: 102.4%;
+  ascent-override: 94.6%;
+  descent-override: 23.6%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'JetBrains Mono fallback';
+  src: local('Menlo'), local('Courier New'), local('Liberation Mono');
+  ascent-override: 102%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+}
 :root {
   color-scheme: light dark;
   --paper: light-dark(#fff, #0b0b0b);
@@ -8,7 +46,8 @@
   --size: 16px;
   --line: 24px;
   --gap: 24px;
-  --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  --sans: Inter, 'Inter fallback', sans-serif;
+  --mono: 'JetBrains Mono', 'JetBrains Mono fallback', monospace;
 }
 :root[data-theme='light'] {
   color-scheme: light;
@@ -33,11 +72,7 @@ body {
   margin: 0 auto;
   padding: calc(2 * var(--line)) var(--gap);
   color: var(--ink);
-  font:
-    400 var(--size) / var(--line) 'Helvetica Neue',
-    Helvetica,
-    Arial,
-    sans-serif;
+  font: 400 var(--size) / var(--line) var(--sans);
 }
 h1,
 h2,
@@ -50,12 +85,18 @@ h2,
 b {
   font-weight: 700;
 }
-/* The x-height of the text, so that both families look the same size */
+/* Both families have the same x-height (0.55): they need no correction of the size */
 code,
 .mono {
   font-family: var(--mono);
   font-size: 1em;
-  font-size-adjust: 0.52;
+  font-variant-ligatures: none;
+  font-variant-numeric: normal;
+}
+p,
+li,
+dd {
+  text-wrap: pretty;
 }
 p code,
 dt code,
@@ -100,7 +141,7 @@ footer {
   margin-top: calc(3 * var(--line));
 }
 .text {
-  max-width: 36em;
+  max-width: 34em;
 }
 .content:not(ul, dl) > * + * {
   margin-top: var(--line);
@@ -130,6 +171,9 @@ header .text {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   column-gap: var(--gap);
+}
+.pairs {
+  font-variant-numeric: tabular-nums;
 }
 .pairs > :nth-child(even) {
   grid-column: span 2;

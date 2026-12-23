@@ -11,6 +11,13 @@
     <meta property="og:title" content="handover" />
     <meta property="og:description" content="Reloads a Node.js server with no lost request." />
     <link rel="icon" href="data:," />
+    <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin />
+    <link
+      rel="preload"
+      href="/fonts/jetbrains-mono.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin />
     <link rel="stylesheet" href="/style.css" />
     <script>
       try {
@@ -46,7 +53,7 @@
       <ol id="steps" class="grid">
         <li><b>Start.</b> The new version starts beside the old one.</li>
         <li><b>Listen.</b> The new version takes each new request.</li>
-        <li><b>Finish.</b> The old version answers the requests that it has.</li>
+        <li><b>Finish.</b> The old version answers its requests.</li>
         <li><b>Leave.</b> The old version stops. No request is lost.</li>
       </ol>
       <div class="controls"><button type="button" id="pause" hidden>Pause</button></div>
@@ -91,7 +98,7 @@
             <dt><b>0 of 17,696</b></dt>
             <dd>Requests lost in 5 reloads at full load, 100 connections</dd>
             <dt><b>0 of 96,475</b></dt>
-            <dd>Requests lost in 3 deploys under a lighter load</dd>
+            <dd>Requests lost in 3 deploys, lighter load</dd>
             <dt><b>0 of 6,773</b></dt>
             <dd>Requests lost with a version that does not start, 20 connections</dd>
             <dt><b>About 250</b></dt>
@@ -127,7 +134,7 @@
           <dt><code>--start-timeout</code></dt>
           <dd>Time for a new process to listen. By default, 20 seconds.</dd>
           <dt><code>--drain-timeout</code></dt>
-          <dd>Time to finish the requests, before <code>SIGTERM</code>. By default, 10 seconds.</dd>
+          <dd>Time to finish, before <code>SIGTERM</code>. By default, 10 seconds.</dd>
           <dt><code>--stop-timeout</code></dt>
           <dd>
             Time between <code>SIGTERM</code> and <code>SIGKILL</code>. By default, 10 seconds.
