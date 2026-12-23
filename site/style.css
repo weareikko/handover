@@ -333,10 +333,16 @@ header {
   min-height: var(--line);
 }
 
-/* A small phone with a large text: the steps go under the demo */
+/* A small phone with a large text: one column for all */
 @container page (width < 13em) {
   .reload {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .pairs {
+    display: block;
+  }
+  .pairs dd + dt {
+    margin-top: var(--row);
   }
 }
 
