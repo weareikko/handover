@@ -273,6 +273,32 @@ describe('Supervisor', () => {
     expect(forked).toHaveLength(2);
   });
 
+  it('keeps the old process when the system cannot run the new one', async () => {
+    const { supervisor, forked, behavior, onReload } = setup();
+    const run = supervisor.run();
+    await flush();
+    behavior.next = 'silent';
+    const reload = supervisor.reload();
+    forked[1]!.process.pid = undefined;
+    forked[1]!.emit('error', new Error('spawn EACCES'));
+    await reload;
+    expect(onReload).toHaveBeenCalledWith({ ok: false, error: 'spawn EACCES' });
+    expect(forked[0]?.signals).toEqual([]);
+    supervisor.stop();
+    await expect(run).resolves.toBe(0);
+  });
+
+  it('stops when the system cannot run the process that starts', async () => {
+    const { supervisor, forked, behavior } = setup();
+    behavior.next = 'silent';
+    const run = supervisor.run();
+    forked[0]!.process.pid = undefined;
+    forked[0]!.obedient = false;
+    supervisor.stop();
+    forked[0]!.emit('error', new Error('spawn EACCES'));
+    await expect(run).resolves.toBe(0);
+  });
+
   it('logs the errors of a process', async () => {
     const { supervisor, forked, log } = setup();
     void supervisor.run();

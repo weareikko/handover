@@ -11,6 +11,7 @@ describe('resolveConfig', () => {
       cwd: '/app',
       pidfile: undefined,
       envFile: undefined,
+      node: undefined,
       workers: 1,
       startTimeout: 20_000,
       drainTimeout: 10_000,
@@ -20,12 +21,14 @@ describe('resolveConfig', () => {
 
   it('resolves the entry and the environment file from --cwd, and the PID file from here', () => {
     const argv = ['start', 'index.js', '--cwd', 'current', '--pidfile', 'app.pid'];
-    argv.push('--dotenv', '.env', '--workers', '2', '--drain-timeout', '0.5', '--', '--port', '1');
+    argv.push('--dotenv', '.env', '--workers', '2', '--drain-timeout', '0.5');
+    argv.push('--node', '.node/bin/node', '--', '--port', '1');
     expect(resolveConfig(argv, '/app')).toMatchObject({
       entry: '/app/current/index.js',
       cwd: '/app/current',
       pidfile: '/app/app.pid',
       envFile: '/app/current/.env',
+      node: '/app/current/.node/bin/node',
       workers: 2,
       drainTimeout: 500,
       args: ['--port', '1'],

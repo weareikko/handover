@@ -13,7 +13,7 @@ export class FakeWorker extends EventEmitter implements WorkerLike {
   connected = true;
   /** Exit as soon as it gets SIGTERM, like an app that stops well. */
   obedient = true;
-  readonly process: { pid: number; kill: (signal: NodeJS.Signals) => boolean };
+  readonly process: { pid: number | undefined; kill: (signal: NodeJS.Signals) => boolean };
 
   constructor() {
     super();

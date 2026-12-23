@@ -30,15 +30,16 @@ The test suite reloads an app 15 times while 18 clients send requests, and accep
 handover [start] <file> [options] [-- <arguments of the app>]
 ```
 
-| Option                      | Role                                                                     | Default           |
-| --------------------------- | ------------------------------------------------------------------------ | ----------------- |
-| `--cwd <directory>`         | Working directory of the app. A symbolic link is followed at each reload | Current directory |
-| `--pidfile <file>`          | Where to write the process ID, for `handover reload`                     | None              |
-| `--dotenv <file>`           | Environment file, relative to `--cwd`, read again at each reload         | None              |
-| `--workers <number>`        | Number of app processes                                                  | `1`               |
-| `--start-timeout <seconds>` | Time for a new process to listen                                         | `20`              |
-| `--drain-timeout <seconds>` | Time for an old process to finish its requests, before `SIGTERM`         | `10`              |
-| `--stop-timeout <seconds>`  | Time between `SIGTERM` and `SIGKILL`                                     | `10`              |
+| Option                      | Role                                                                      | Default                      |
+| --------------------------- | ------------------------------------------------------------------------- | ---------------------------- |
+| `--cwd <directory>`         | Working directory of the app. A symbolic link is followed at each reload  | Current directory            |
+| `--pidfile <file>`          | Where to write the process ID, for `handover reload`                      | None                         |
+| `--dotenv <file>`           | Environment file, relative to `--cwd`, read again at each reload          | None                         |
+| `--node <path>`             | Node.js binary of the app, relative to `--cwd`, read again at each reload | The one that runs `handover` |
+| `--workers <number>`        | Number of app processes                                                   | `1`                          |
+| `--start-timeout <seconds>` | Time for a new process to listen                                          | `20`                         |
+| `--drain-timeout <seconds>` | Time for an old process to finish its requests, before `SIGTERM`          | `10`                         |
+| `--stop-timeout <seconds>`  | Time between `SIGTERM` and `SIGKILL`                                      | `10`                         |
 
 `<file>` is relative to `--cwd`. A variable that already exists in the environment has priority over `--dotenv`. To give options to Node.js, use `NODE_OPTIONS`.
 
@@ -76,7 +77,26 @@ if ! handover reload --pidfile /srv/app/app.pid; then
 fi
 ```
 
-A reload loads the new code of the app, not a new version of `handover` or of Node.js: restart the service for these.
+A reload loads the new code of the app, not a new version of `handover`: restart the service for that.
+
+### Node.js version
+
+With `--node`, each release has its own version of Node.js, and a reload can change it. For example, [mise](https://mise.jdx.dev) installs the version of the project, and a link in the release points to it:
+
+```sh
+# In deploy.sh, in the directory of the new release
+mise install
+ln -s "$(mise where node)" .node
+```
+
+```sh
+handover dist/index.js --cwd /srv/app/current --node .node/bin/node --pidfile /srv/app/app.pid
+```
+
+- When the binary is missing or cannot run, the reload fails and the previous version stays in service, on its own Node.js.
+- Keep the versions that the previous releases use: a rollback needs them, and so does a process that starts again after a crash.
+- `handover` itself stays on the Node.js that started it. The two versions can be different: the tests mix Node.js 22, 24 and 26.
+- To read `.nvmrc` or `.node-version`, mise needs the setting `idiomatic_version_file_enable_tools = ["node"]`.
 
 ### Supervisor
 

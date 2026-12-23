@@ -1,6 +1,6 @@
 import cluster, { type Worker } from 'node:cluster';
 import { EventEmitter } from 'node:events';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { StartConfig } from './config.js';
@@ -65,6 +65,34 @@ describe('start', () => {
     signals.emit('SIGINT');
     await expect(run).resolves.toBe(0);
     expect(setupPrimary.mock.calls[0]![0].execArgv).toHaveLength(2);
+  });
+
+  it('gives the Node.js binary to each process', async () => {
+    const { config, signals, runtime } = setup({ node: '/app/.node/bin/node' });
+    const fork = vi.fn<StartRuntime['fork']>(runtime.fork);
+    const run = start(config, { ...runtime, fork });
+    await vi.waitFor(() => expect(existsSync(config.pidfile!)).toBe(true));
+    signals.emit('SIGTERM');
+    await expect(run).resolves.toBe(0);
+    expect(fork).toHaveBeenCalledWith('/app/.node/bin/node');
+  });
+
+  it('forks with another Node.js binary, then puts the current one back', () => {
+    const { execPath } = process;
+    const node = join(makeDirectory(), 'node');
+    symlinkSync(execPath, node);
+    let used = '';
+    const fork = vi.spyOn(cluster, 'fork').mockImplementation(() => {
+      used = process.execPath;
+      return new FakeWorker() as unknown as Worker;
+    });
+    const runtime = defaultStartRuntime(() => {});
+    runtime.fork(node);
+    expect(used).toBe(node);
+    expect(process.execPath).toBe(execPath);
+    expect(() => runtime.fork(`${node}-missing`)).toThrow(/the Node\.js binary cannot run: ENOENT/);
+    expect(fork).toHaveBeenCalledOnce();
+    vi.restoreAllMocks();
   });
 
   it('uses node:cluster and the signals of the process', () => {

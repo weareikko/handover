@@ -25,13 +25,14 @@
 - Retire an old process with `disconnect()` first, and `SIGTERM` only after the drain time. The other order loses requests.
 - Never resolve the symbolic link of `--cwd`: each reload must follow it again.
 - Read no file of the package after the start: a deploy can delete the release that contains it.
+- `cluster.setupPrimary()` cannot choose the Node.js binary: `start.ts` changes `process.execPath` only during the synchronous `cluster.fork()`.
 - Do not name an option `--env-file`: Node.js reads it itself, even after the name of the script.
 - A reload asked during a reload starts one more round, so that the last code wins.
 
 ## Testing guidance
 
 - Colocated tests: `foo.ts` → `foo.test.ts`. Coverage thresholds are 100% (98% branches).
-- Unit tests use `FakeWorker` and fake timers. `src/integration.test.ts` uses real processes and connections, and accepts no request error.
+- Unit tests use `FakeWorker` and fake timers. `src/integration.test.ts` uses real processes and connections, and accepts no request error. The test that changes the version of Node.js runs only when `HANDOVER_OTHER_NODE` is the path of a second Node.js binary: CI sets it.
 
 ## Release and repository notes
 

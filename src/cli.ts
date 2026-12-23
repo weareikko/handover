@@ -18,6 +18,8 @@ Options of start:
                              each reload (default: the current directory)
   --pidfile <file>           Where to write the process ID, for \`handover reload\`
   --dotenv <file>            Environment file, from --cwd, read again at each reload
+  --node <path>              Node.js binary of the app, from --cwd, read again at each reload
+                             (default: the one that runs handover)
   --workers <number>         Number of app processes (default: 1)
   --start-timeout <seconds>  Time for a new process to listen (default: 20)
   --drain-timeout <seconds>  Time for an old process to finish its requests (default: 10)
