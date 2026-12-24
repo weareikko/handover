@@ -1,11 +1,11 @@
 import Handover.History
-import Handover.Invariant
+import Handover.Versions
 
 /-!
 # The theorems
 
-They hold for every number of workers (at least 1), every choice of the `fork` calls that throw, and
-every sequence of events.
+They hold for every number of workers (at least 1), every choice of the `fork` calls that throw,
+every result of the `locate` calls, and every sequence of events.
 
 The log has the newest entry first. `log = later ++ o :: earlier` means: `earlier` is all that happened
 before the entry `o`, and `later` is all that happened after it.
@@ -328,5 +328,140 @@ theorem run_ends_empty {code : Nat} {w : Nat}
     have := no_fork_after_failed_start h'
     grind
   · simpa using hw
+
+/-! ## f. The version of each process -/
+
+theorem versionsOk_split {l : List Obs} {o : Obs} (h : VersionsOk cfg l)
+    (hl : l = later ++ o :: earlier) : VersionOk cfg o earlier ∧ VersionsOk cfg earlier := by
+  subst hl
+  induction later with
+  | nil => exact h
+  | cons a later ih => exact ih h.2
+
+theorem version_allowed {o : Obs} (h : (exec cfg events).log = later ++ o :: earlier) :
+    VersionOk cfg o earlier ∧ VersionsOk cfg earlier :=
+  versionsOk_split (versions_exec cfg events).versions.ok h
+
+theorem accepted_split {l : List Obs} {v : Nat} (h : accepted l = some v) :
+    ∃ since before, l = since ++ .accepted v :: before ∧ ∀ v', .accepted v' ∉ since := by
+  induction l with
+  | nil => simp [accepted] at h
+  | cons o l ih =>
+    by_cases ho : ∃ v', o = .accepted v'
+    · obtain ⟨v', rfl⟩ := ho
+      obtain rfl : v' = v := by simpa [accepted] using h
+      exact ⟨[], l, rfl, by simp⟩
+    · have : accepted l = some v := by
+        cases o <;> simp_all [accepted]
+      obtain ⟨a, b, rfl, ha⟩ := ih this
+      exact ⟨o :: a, b, rfl, by grind⟩
+
+/-- Each process that was forked has one version. -/
+theorem one_version {w : Nat} (h : .forked w ∈ (exec cfg events).log) :
+    ∃ v o, .runs w v o ∈ (exec cfg events).log ∧
+      ∀ v' o', .runs w v' o' ∈ (exec cfg events).log → v' = v ∧ o' = o := by
+  obtain ⟨a, b, hab⟩ := List.append_of_mem h
+  obtain ⟨⟨v, o, rest, rfl⟩, _⟩ := version_allowed hab
+  have hr : .runs w v o ∈ (exec cfg events).log := by simp [hab]
+  exact ⟨v, o, hr, fun _ _ h' => (versions_exec cfg events).versions.ok.unique hr h'⟩
+
+/-- A process of the first start, or of a round of a reload, runs the version that the `locate()` of this
+start found. This call is the first act of the start: nothing comes between `roundStart` and it. So each
+round follows the link again. -/
+theorem round_version {w v : Nat}
+    (h : (exec cfg events).log = later ++ .runs w v .round :: earlier) :
+    ∃ since before, earlier = since ++ .located v :: before ∧ .roundStart ∉ since ∧
+      (before = [] ∨ ∃ rest, before = .roundStart :: rest) := by
+  obtain ⟨⟨_, hv⟩, hl⟩ := version_allowed h
+  clear h
+  have key : ∀ l, located (round l) = some v →
+      ∃ since before, l = since ++ .located v :: before ∧ .roundStart ∉ since := by
+    intro l
+    induction l with
+    | nil => simp [round, since, located]
+    | cons o l ih =>
+      intro hv
+      by_cases hs : o = .roundStart
+      · subst hs
+        simp [round, since, located] at hv
+      · by_cases ho : ∃ v', o = .located v'
+        · obtain ⟨v', rfl⟩ := ho
+          obtain rfl : v' = v := by simpa [round, since, located] using hv
+          exact ⟨[], l, rfl, by simp⟩
+        · rw [located_cons hs (by simpa using ho)] at hv
+          obtain ⟨a, b, rfl, ha⟩ := ih hv
+          exact ⟨o :: a, b, rfl, by grind⟩
+  obtain ⟨a, b, rfl, ha⟩ := key _ hv
+  exact ⟨a, b, rfl, ha, (versionsOk_split hl rfl).1⟩
+
+/-- All the processes of one round have the same version. -/
+theorem round_has_one_version {w w' v v' : Nat} {during before : List Obs}
+    (h : (exec cfg events).log =
+      later ++ .runs w v .round :: (during ++ .runs w' v' .round :: before))
+    (hd : .roundStart ∉ during) : v = v' := by
+  obtain ⟨⟨_, hv⟩, hl⟩ := version_allowed h
+  obtain ⟨⟨_, hv'⟩, _⟩ := versionsOk_split hl rfl
+  have hn : ∀ x, .located x ∉ during := by
+    intro x hx
+    obtain ⟨a, b, rfl⟩ := List.append_of_mem hx
+    have := (versionsOk_split hl (by simp : _ = a ++ .located x ::
+      (b ++ .runs w' v' .round :: before))).1
+    rcases this with this | ⟨rest, this⟩
+    · simp at this
+    · cases b <;> simp_all
+  have hsince : located (round (during ++ .runs w' v' .round :: before)) =
+      located (round (.runs w' v' .round :: before)) := by
+    clear h hl hv
+    induction during with
+    | nil => rfl
+    | cons o during ih =>
+      rw [List.cons_append, located_cons (by grind) (by rintro x rfl; exact hn x (by simp))]
+      exact ih (by grind) (by grind) (fun x hx => hn x (by simp [hx]))
+  rw [hsince, located_cons (by simp) (by simp), hv'] at hv
+  simpa using hv.symm
+
+/-- A replacement runs the version of the last start that succeeded (the first start, or a round of a
+reload), whatever the link is now. The only exception has its own origin: see `fallback_version`. -/
+theorem replacement_version {w v : Nat}
+    (h : (exec cfg events).log = later ++ .runs w v .replacement :: earlier) :
+    ∃ since before, earlier = since ++ .accepted v :: before ∧ ∀ v', .accepted v' ∉ since :=
+  accepted_split (version_allowed h).1.2
+
+/-- A replacement follows the link only when the version in service, `v'`, does not exist any more. -/
+theorem fallback_version {w v : Nat}
+    (h : (exec cfg events).log = later ++ .runs w v .fallback :: earlier) :
+    (∃ call, cfg.gone call = true ∧ cfg.lookup call = some v) ∧
+      ∃ v' since before, earlier = .gone v' :: (since ++ .accepted v' :: before) ∧
+        ∀ x, .accepted x ∉ since := by
+  obtain ⟨⟨_, ⟨v', rest, rfl⟩, hc⟩, hl⟩ := version_allowed h
+  obtain ⟨a, b, rfl, ha⟩ := accepted_split hl.1
+  exact ⟨hc, v', a, b, rfl, ha⟩
+
+/-- `accepted v`: a start found `v`, and all its processes listened. The version of a round that fails gets
+no such entry. -/
+theorem accepted_version {v : Nat} (h : (exec cfg events).log = later ++ .accepted v :: earlier) :
+    located (round earlier) = some v :=
+  (version_allowed h).1
+
+/-- No process of a refused version enters service: a process in service runs a version that a start
+accepted before. The exception is a replacement of a version that does not exist any more. -/
+theorem service_runs_accepted {w : Nat}
+    (h : (exec cfg events).log = later ++ .serve w :: earlier) :
+    ∃ v o, .runs w v o ∈ earlier ∧ (.accepted v ∈ earlier ∨ o = .fallback) := by
+  obtain ⟨v, ⟨h1, h2⟩ | ⟨h1, h2, _⟩ | h1⟩ := (version_allowed h).1
+  · exact ⟨v, _, h1, Or.inl (accepted_mem h2)⟩
+  · exact ⟨v, _, h1, Or.inl h2⟩
+  · exact ⟨v, _, h1, Or.inr rfl⟩
+
+/-- The version accepted last enters service, except for a stand-in, that can run an earlier accepted
+version. -/
+theorem service_runs_last_accepted {w : Nat}
+    (h : (exec cfg events).log = later ++ .serve w :: earlier) (hs : .standIn w ∉ earlier) :
+    ∃ v o, .runs w v o ∈ earlier ∧ (o = .fallback ∨
+      ∃ since before, earlier = since ++ .accepted v :: before ∧ ∀ v', .accepted v' ∉ since) := by
+  obtain ⟨v, ⟨h1, h2⟩ | ⟨h1, _, h2⟩ | h1⟩ := (version_allowed h).1
+  · exact ⟨v, _, h1, Or.inr (accepted_split h2)⟩
+  · exact ⟨v, _, h1, Or.inr (accepted_split (h2.resolve_left hs))⟩
+  · exact ⟨v, _, h1, Or.inl rfl⟩
 
 end Handover

@@ -1,5 +1,6 @@
 import cluster from 'node:cluster';
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, existsSync, realpathSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { StartConfig } from './config.js';
 import { errorMessage } from './errors.js';
@@ -54,15 +55,41 @@ const POLL_INTERVAL = 100;
 
 /** Run the app until SIGTERM or SIGINT, and reload it on SIGHUP. Returns the exit code. */
 export async function start(config: StartConfig, runtime: StartRuntime): Promise<number> {
-  const { pidfile } = config;
-  // The app processes read these arguments at each start: `--env-file` gives them the current file.
-  const execArgv = ['--import', preload(config.health)];
-  if (config.envFile) execArgv.push(`--env-file=${config.envFile}`);
-  runtime.setupPrimary({ exec: config.entry, args: config.args, cwd: config.cwd, execArgv });
+  const { cwd, envFile, node, pidfile } = config;
+  const preloaded = preload(config.health);
+
+  /** The real directory of `--cwd`: a link can change before the last process of a version starts. */
+  const locate = (inService?: string): string => {
+    if (inService !== undefined && existsSync(inService)) return inService;
+    let directory: string;
+    try {
+      directory = realpathSync(cwd);
+    } catch (error) {
+      throw new Error(`no directory for --cwd: ${errorMessage(error)}`, { cause: error });
+    }
+    if (inService !== undefined) {
+      runtime.log(`${inService} does not exist any more: the new process runs ${directory}.`);
+    }
+    return directory;
+  };
+
+  const fork = (directory: string): WorkerLike => {
+    // Do not resolve the files: `node_modules/.bin` contains links.
+    const pin = (path: string): string => {
+      const inside = relative(cwd, path);
+      return /^\.\.(\/|$)/.test(inside) ? path : join(directory, inside);
+    };
+    const execArgv = ['--import', preloaded];
+    if (envFile) execArgv.push(`--env-file=${pin(envFile)}`);
+    // It changes only the next processes.
+    runtime.setupPrimary({ exec: pin(config.entry), args: config.args, cwd: directory, execArgv });
+    return runtime.fork(node && pin(node));
+  };
 
   let requestedAt = now();
   const supervisor = new Supervisor({
-    fork: () => runtime.fork(config.node),
+    locate,
+    fork,
     workers: config.workers,
     health: config.health?.path,
     startTimeout: config.startTimeout,

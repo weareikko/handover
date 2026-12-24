@@ -52,12 +52,30 @@ theorem stopAll_log {code : Nat} : s.log <:+ (s.stopAll code).log := by
 theorem startFailed_log : s.log <:+ s.startFailed.log :=
   (emit_log (s := { s with exitCode := some 1 })).trans finishWhenEmpty_log
 
-theorem fork_log : s.log <:+ (s.fork cfg).1.log := by
+theorem fork_log {v : Nat} {o : Origin} : s.log <:+ (s.fork cfg v o).1.log := by
   unfold fork
   dsimp only
   split
   · exact List.suffix_rfl
   · split <;> simp [emit, arm, List.suffix_cons_iff]
+
+theorem startFirst_log : s.log <:+ (s.startFirst cfg).1.log := by
+  unfold startFirst
+  dsimp only
+  split
+  · refine List.IsSuffix.trans ?_ fork_log
+    exact List.suffix_cons _ _
+  · exact List.suffix_cons _ _
+
+theorem startReplacement_log : s.log <:+ (s.startReplacement cfg).1.log := by
+  unfold startReplacement
+  dsimp only
+  split
+  · split
+    · refine List.IsSuffix.trans ?_ fork_log
+      exact List.suffix_cons _ _
+    · exact (List.suffix_cons _ _).trans (List.suffix_cons _ _)
+  · exact fork_log (s := { s with lookups := s.lookups + 1 })
 
 theorem finishReload_log {ok r : Bool} : s.log <:+ (s.finishReload ok r).log := by
   unfold finishReload
@@ -65,7 +83,7 @@ theorem finishReload_log {ok r : Bool} : s.log <:+ (s.finishReload ok r).log := 
   split <;> simp [emit]
 
 theorem beginRound_log : s.log <:+ (s.beginRound cfg).log := by
-  have h := fork_log (cfg := cfg)
+  have h := startFirst_log (cfg := cfg)
     (s := { s with pending := false, reloading := true }.emit .roundStart)
   have h := emit_log.trans h
   unfold beginRound
@@ -116,12 +134,13 @@ theorem mainSettled_log {batch : List Nat} {w : Nat} {ok : Bool} :
   dsimp only
   split
   · split
-    · have h := fork_log (cfg := cfg) (s := { s with main := .idle })
+    · have h := fork_log (cfg := cfg) (v := s.candidate) (o := .round) (s := { s with main := .idle })
       split <;> rename_i heq <;> rw [heq] at h
       · exact h
       · exact h.trans startAllFailed_log
     · split
-      · exact startAllDone_log (s := { s with main := .idle })
+      · refine List.IsSuffix.trans ?_ startAllDone_log
+        exact List.suffix_cons _ _
       · exact startAllFailed_log (s := { s with main := .idle })
   · exact startAllFailed_log (s := { s with main := .idle })
 
@@ -137,7 +156,7 @@ theorem replaceFailed_log {g : Nat} : s.log <:+ (s.replaceFailed g).log := by
 theorem replaceOne_log {g : Nat} : s.log <:+ (s.replaceOne cfg g).log := by
   unfold replaceOne
   split
-  · have h := fork_log (cfg := cfg) (s := s)
+  · have h := startReplacement_log (cfg := cfg) (s := s)
     split <;> rename_i heq <;> rw [heq] at h
     · exact h
     · exact h.trans replaceFailed_log

@@ -23,6 +23,10 @@ def Handover.Purpose.show : Purpose → String
 def Handover.Obs.show : Obs → Option String
   | .forked w => s!"fork {w}"
   | .forkFailed w => s!"throw {w}"
+  | .runs w v _ => s!"runs {w} {v}"
+  | .located v => s!"locate {v}"
+  | .locateFailed => "locate failed"
+  | .gone v => s!"gone {v}"
   | .disconnect w => s!"disconnect {w}"
   | .sigterm w => s!"SIGTERM {w}"
   | .sigkill w => s!"SIGKILL {w}"
@@ -37,7 +41,7 @@ def Handover.Obs.show : Obs → Option String
   | .replaceFailed => "replace failed"
   | .startFailed => "start failed"
   | .childLog w => s!"error {w}"
-  | .ev _ | .reloadStart | .roundStart | .serve _ | .standIn _ | .retire _ | .stopping => none
+  | .ev _ | .reloadStart | .roundStart | .accepted _ | .serve _ | .standIn _ | .retire _ | .stopping => none
 
 def parseEvent (text : String) : Option Event :=
   match text.splitOn " " with
@@ -68,13 +72,22 @@ structure Reader where
   traces : Nat := 0
   steps : Nat := 0
 
+/-- The results of the calls of `locate`, in their order: `3` (it finds the version 3), `x` (it throws) or
+`-` (a replacement keeps the version in service). `g3` and `gx`: a replacement whose version is gone. -/
+def readLookups (text : String) : (Nat → Option Nat) × (Nat → Bool) :=
+  let calls := (text.splitOn ",").toArray
+  (fun call => ((calls[call]?.getD "").replace "g" "").toNat?,
+    fun call => (calls[call]?.getD "").startsWith "g")
+
 def readTrace (r : Reader) (line : String) : Except String Reader := do
-  let ["T", _, workers, throws] := line.splitOn " " | throw s!"not a trace: {line}"
+  let ["T", _, workers, throws, lookups] := line.splitOn " " | throw s!"not a trace: {line}"
   let some workers := workers.toNat? | throw s!"not a number of workers: {line}"
   let throws := (throws.splitOn ",").filterMap String.toNat?
+  let (lookup, gone) := readLookups lookups
   if h : 0 < workers then
     return { r with
-      trace := line, config := some ⟨workers, h, (throws.contains ·)⟩, traces := r.traces + 1 }
+      trace := line, config := some ⟨workers, h, (throws.contains ·), lookup, gone⟩
+      traces := r.traces + 1 }
   else throw s!"no worker: {line}"
 
 def readStep (r : Reader) (line : String) : Except String Reader := do

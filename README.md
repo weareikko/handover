@@ -53,7 +53,7 @@ handover [start] <file> [options] [-- <arguments of the app>]
 
 When another `handover` runs with the same PID file, the new one waits until it stops, then starts at once. A process manager can so start the service with a new command before it stops the old one.
 
-When a process of the app stops by itself, `handover` starts a new one. When none can start, `handover` exits with the code `1`: the process manager then starts it again.
+When a process of the app stops by itself, `handover` starts a new one with the version in service, also when the link of `--cwd` has changed: only a reload follows the link again. When the directory of the version in service does not exist any more, the new process follows the link, and the logs say so. When no process can start, `handover` exits with the code `1`: the process manager then starts it again.
 
 ## Health check
 
@@ -212,6 +212,8 @@ The apps are in [`frameworks/`](frameworks). Run one with `npm run test:framewor
 - **Sessions in memory** are lost at each reload, as with a restart.
 - **The app must listen on a port.** `handover` does not run scripts or queue workers that listen on nothing.
 - **A killed process loses its requests.** Only reloads and stops are graceful.
+- **A crash starts the same directory again, not the same files.** With a deploy that overwrites the files in place, no previous code exists: a process that starts again after a crash loads the new files, also before the reload or after a reload that failed. Use [releases](#deploy-with-releases).
+- **Only a link in the path of `--cwd` is safe after a crash.** A path outside `--cwd`, or a link inside it, is read again at each start of a process. For example, with `--cwd /srv/app` and the file `current/dist/index.js`, a crash loads the code that `current` gives now. Use `--cwd /srv/app/current`.
 - **Without `--health`, "started" means "listens".** An app that listens, then fails, is not detected as a broken version. With it, `handover` checks the app at its start only.
 - Linux and macOS only.
 
@@ -244,6 +246,7 @@ The order of the operations in a reload is easy to break. [Lean 4](https://lean-
 - **No gap:** a reload retires a process in service only when all the new processes listen and are alive.
 - **Safe failure:** a round of a reload that fails retires no process in service. When several requests come during one reload, a first round can succeed and the last one fail: the reload then reports a failure, and says that a version that started during the reload is in service. Without these words, only processes from before the reload are in service.
 - **Crashes:** `handover` ends by itself only when no process is in service and no process is starting. A replacement that started before a reload, and listens after it, serves only while processes are missing: the last code takes its place as soon as it listens.
+- **Version:** all the processes of a start, or of a round of a reload, run the version that this round found. A process that replaces a crashed one runs the version of the last round that succeeded, whatever the link is. So a version that was only refused never enters service. There is one exception: when the version in service does not exist any more, the replacement follows the link.
 - **Order:** outside a full stop, a process leaves the distribution of the connections first, and gets `SIGTERM` only after the drain time. It is true for the old processes, and for the new ones that listened in a start that fails. Each process gets `SIGTERM` once, also in a full stop, and the time before `SIGKILL` counts from it.
 - **The last code wins:** a reload reports a success only when the processes in service were all started after the last request.
 - **Clean stop:** after a stop, no process starts, and `handover` ends only when no process is alive.

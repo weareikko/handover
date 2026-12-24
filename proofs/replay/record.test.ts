@@ -59,6 +59,25 @@ function standsIn({ steps }: Trace): boolean {
   return false;
 }
 
+/** A replacement does not run the version that the last `locate()` of a start found. */
+function ignoresLink({ steps }: Trace): boolean {
+  let found: string | undefined;
+  for (const { effects } of steps) {
+    for (const effect of effects) {
+      const [name, first, version] = effect.split(' ');
+      if (name === 'locate' && first !== 'failed') found = first;
+      if (
+        name === 'runs' &&
+        version !== found &&
+        !effects.some((item) => item.startsWith('gone'))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** A stop between the start of a reload and its result. */
 function stopsDuringReload({ steps }: Trace): boolean {
   let reloading = false;
@@ -89,6 +108,10 @@ const cases: Record<string, (trace: Trace) => boolean> = {
         effects.includes('start failed') && effects.some((effect) => effect.endsWith('drain')),
     ),
   'fork that throws': (trace) => trace.throws.length > 0,
+  'broken link': (trace) => has(trace, 'locate failed'),
+  'replacement that does not run the version of the link': ignoresLink,
+  'replacement of a version that is gone': ({ steps }) =>
+    steps.some(({ effects }) => effects.some((effect) => effect.startsWith('gone'))),
   'process that the system cannot run': ({ steps }) =>
     steps.some(({ event }) => event.startsWith('spawnError')),
   SIGKILL: (trace) => has(trace, 'SIGKILL'),
@@ -134,6 +157,7 @@ describe('record', () => {
         fork: corrupt(text, /;fork \d+/, ''),
         result: corrupt(text, /reload failed/, 'reload ok'),
         service: corrupt(text, /reload failed replaced/, 'reload failed'),
+        version: corrupt(text, /runs (\d+) \d+/, 'runs $1 999'),
         timer: corrupt(text, /\|(\d+),\d+\n/, '|$1\n'),
       };
       for (const [name, value] of Object.entries(wrong)) {

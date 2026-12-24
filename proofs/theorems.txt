@@ -16,6 +16,14 @@ Handover.no_fork_while_stopping
 Handover.no_fork_after_stop
 Handover.no_fork_after_failed_start
 Handover.run_ends_empty
+Handover.one_version
+Handover.round_version
+Handover.round_has_one_version
+Handover.replacement_version
+Handover.fallback_version
+Handover.accepted_version
+Handover.service_runs_accepted
+Handover.service_runs_last_accepted
 Handover.Examples.start_is_ready
 Handover.Examples.reload_succeeds
 Handover.Examples.reload_fails
@@ -23,6 +31,9 @@ Handover.Examples.failed_start_drains
 Handover.Examples.failed_first_start_drains
 Handover.Examples.gives_up_last
 Handover.Examples.stand_in_serves_then_leaves
+Handover.Examples.replacement_keeps_version
+Handover.Examples.gone_version_follows_link
+Handover.Examples.broken_link
 Handover.Examples.stop_ends
 Handover.Examples.stop_after_drain
 Handover.Examples.stop_disconnects

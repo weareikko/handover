@@ -7,11 +7,16 @@ type Behavior = 'listen' | 'crash' | 'silent';
 function setup(options: Partial<SupervisorOptions> = {}) {
   const forked: FakeWorker[] = [];
   const behavior = { next: 'listen' as Behavior };
+  /** What the link gives, and the version of each process. */
+  const link = { version: 'v1' };
+  const versions: string[] = [];
   const log = vi.fn<(message: string) => void>();
   const onReady = vi.fn<() => void>();
   const onReload = vi.fn<NonNullable<SupervisorOptions['onReload']>>();
   const supervisor = new Supervisor({
-    fork: () => {
+    locate: (inService) => inService ?? link.version,
+    fork: (version) => {
+      versions.push(version);
       const worker = new FakeWorker();
       const mode = behavior.next;
       forked.push(worker);
@@ -30,7 +35,7 @@ function setup(options: Partial<SupervisorOptions> = {}) {
     onReload,
     ...options,
   });
-  return { supervisor, forked, behavior, log, onReady, onReload };
+  return { supervisor, forked, behavior, link, versions, log, onReady, onReload };
 }
 
 const flush = (time = 0) => vi.advanceTimersByTimeAsync(time);
@@ -566,6 +571,87 @@ describe('Supervisor', () => {
     await flush(10_000);
     expect(forked).toHaveLength(4);
     expect(forked[3]?.connected).toBe(true);
+  });
+
+  it('finds the version once for each start of all the processes', async () => {
+    const found = ['v1', 'v2', 'v3'];
+    const locate = vi.fn<SupervisorOptions['locate']>(() => found.shift()!);
+    const { supervisor, versions } = setup({ workers: 2, locate });
+    void supervisor.run();
+    await flush();
+    void supervisor.reload();
+    await supervisor.reload();
+    await flush();
+    expect(versions).toEqual(['v1', 'v1', 'v2', 'v2', 'v3', 'v3']);
+    expect(locate.mock.calls).toEqual([[], [], []]);
+  });
+
+  it('replaces a process with the version in service, whatever the link is now', async () => {
+    const { supervisor, forked, behavior, link, versions, onReload } = setup({ workers: 2 });
+    void supervisor.run();
+    await flush(5000);
+    link.version = 'v2';
+    forked[0]!.exit(1);
+    await flush();
+    behavior.next = 'silent';
+    const refused = supervisor.reload();
+    // During the reload that will fail, then after it.
+    behavior.next = 'listen';
+    forked[1]!.exit(1);
+    forked[3]!.exit(1);
+    await refused;
+    expect(onReload).toHaveBeenLastCalledWith(expect.objectContaining({ ok: false }));
+    await flush(5000);
+    forked[2]!.exit(1);
+    await flush();
+    expect(versions).toEqual(['v1', 'v1', 'v1', 'v2', 'v1', 'v1']);
+    await supervisor.reload();
+    await flush(5000);
+    forked[6]!.exit(1);
+    await flush();
+    expect(versions.slice(6)).toEqual(['v2', 'v2', 'v2']);
+  });
+
+  it('refuses a reload when it finds no version', async () => {
+    const locate = vi.fn<SupervisorOptions['locate']>((inService) => inService ?? 'v1');
+    const { supervisor, forked, versions, onReload } = setup({ locate });
+    void supervisor.run();
+    await flush(5000);
+    locate.mockImplementationOnce(() => {
+      throw new Error('no directory');
+    });
+    await supervisor.reload();
+    expect(onReload).toHaveBeenCalledWith({ ok: false, error: 'no directory' });
+    expect(forked[0]?.connected).toBe(true);
+    forked[0]!.exit(1);
+    await flush();
+    expect(versions).toEqual(['v1', 'v1']);
+  });
+
+  it('returns 1 when it finds no version at the start', async () => {
+    const locate = () => {
+      throw new Error('no directory');
+    };
+    const { supervisor, forked, log } = setup({ locate });
+    await expect(supervisor.run()).resolves.toBe(1);
+    expect(forked).toEqual([]);
+    expect(log).toHaveBeenCalledWith('The app did not start: no directory');
+  });
+
+  it('tries again when it finds no version for a replacement', async () => {
+    const locate = vi.fn<SupervisorOptions['locate']>((inService) => inService ?? 'v1');
+    const { supervisor, forked, versions } = setup({ workers: 2, locate });
+    void supervisor.run();
+    await flush(5000);
+    locate.mockImplementationOnce(() => {
+      throw new Error('no directory');
+    });
+    forked[0]!.exit(1);
+    await flush();
+    expect(forked).toHaveLength(2);
+    await flush(1000);
+    expect(versions).toEqual(['v1', 'v1', 'v1']);
+    expect(locate).toHaveBeenLastCalledWith('v1');
   });
 
   it('stops while it replaces a process', async () => {

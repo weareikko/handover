@@ -23,8 +23,13 @@ export interface ReloadResult {
 }
 
 export interface SupervisorOptions {
-  /** Start one app process, from the current code. */
-  fork: () => WorkerLike;
+  /**
+   * Find the current version of the code: once for the first start, and for each round of a reload.
+   * `inService`: find the code for a process that stopped. It is this version while it exists.
+   */
+  locate: (inService?: string) => string;
+  /** Start one app process, from this version of the code. */
+  fork: (version: string) => WorkerLike;
   /** Number of app processes. */
   workers: number;
   /** The path of the health check. A process then sends `listening` only after a good answer. */
@@ -68,6 +73,8 @@ export class Supervisor {
   /** The processes that got SIGTERM: each one gets it once. */
   readonly #terminated = new WeakSet<WorkerLike>();
   readonly #done = Promise.withResolvers<number>();
+  /** The version of the last start that succeeded: a replacement runs it. */
+  #version: string | undefined;
   #generation = 0;
   #ready = false;
   #reloading = false;
@@ -83,7 +90,9 @@ export class Supervisor {
   /** Start the app. Resolves with the exit code once every process has stopped. */
   async run(): Promise<number> {
     try {
-      this.#active = await this.#startAll();
+      const version = this.#options.locate();
+      this.#active = await this.#startAll(version);
+      this.#version = version;
     } catch (error) {
       if (!this.#stopping) {
         this.#options.log(`The app did not start: ${errorMessage(error)}`);
@@ -134,9 +143,11 @@ export class Supervisor {
   /** One round. `before`: the processes in service at the start of the reload. */
   async #replaceAll(before: Set<WorkerLike>): Promise<ReloadResult> {
     try {
-      const fresh = await this.#startAll();
+      const version = this.#options.locate();
+      const fresh = await this.#startAll(version);
       const previous = this.#active;
       this.#active = fresh;
+      this.#version = version;
       this.#standIns.clear();
       this.#generation += 1;
       for (const worker of previous) this.#retire(worker);
@@ -153,12 +164,12 @@ export class Supervisor {
     }
   }
 
-  async #startAll(): Promise<Set<WorkerLike>> {
+  async #startAll(version: string): Promise<Set<WorkerLike>> {
     const workers: WorkerLike[] = [];
     try {
       while (workers.length < this.#options.workers) {
         // oxlint-disable-next-line no-await-in-loop -- a broken version stops at its first process
-        workers.push(await this.#start());
+        workers.push(await this.#start(version));
       }
       if (!workers.every((worker) => this.#alive.has(worker))) {
         throw new Error('a process stopped just after its start');
@@ -171,7 +182,7 @@ export class Supervisor {
     }
   }
 
-  #start(): Promise<WorkerLike> {
+  #start(version: string): Promise<WorkerLike> {
     const { fork, health, log, startTimeout } = this.#options;
     const started = Promise.withResolvers<WorkerLike>();
     if (this.#stopping) {
@@ -179,7 +190,7 @@ export class Supervisor {
       return started.promise;
     }
 
-    const worker = fork();
+    const worker = fork(version);
     let listeningAt = 0;
     let state = 'no server listens';
     this.#alive.add(worker);
@@ -242,7 +253,7 @@ export class Supervisor {
     while (!this.#stopping && generation === this.#generation) {
       try {
         // oxlint-disable-next-line no-await-in-loop -- retry until it starts
-        const worker = await this.#start();
+        const worker = await this.#start(this.#options.locate(this.#version));
         this.#putInService(worker, generation);
         return;
       } catch (error) {
