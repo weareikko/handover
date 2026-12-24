@@ -1,10 +1,13 @@
 Handover.active_iff_inService
 Handover.no_gap
+Handover.no_gap_in_reload
 Handover.disconnect_retires
 Handover.failed_round_keeps_service
 Handover.failure_is_last_round
 Handover.failed_reload_tells_truth
 Handover.sigterm_after_drain
+Handover.stand_ins_leave
+Handover.gives_up_only_when_empty
 Handover.one_sigterm
 Handover.one_stop_timer
 Handover.sigkill_after_sigterm
@@ -18,6 +21,8 @@ Handover.Examples.reload_succeeds
 Handover.Examples.reload_fails
 Handover.Examples.failed_start_drains
 Handover.Examples.failed_first_start_drains
+Handover.Examples.gives_up_last
+Handover.Examples.stand_in_serves_then_leaves
 Handover.Examples.stop_ends
 Handover.Examples.stop_after_drain
 Handover.Examples.stop_disconnects

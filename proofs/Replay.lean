@@ -37,7 +37,7 @@ def Handover.Obs.show : Obs → Option String
   | .replaceFailed => "replace failed"
   | .startFailed => "start failed"
   | .childLog w => s!"error {w}"
-  | .ev _ | .reloadStart | .roundStart | .serve _ | .retire _ | .stopping => none
+  | .ev _ | .reloadStart | .roundStart | .serve _ | .standIn _ | .retire _ | .stopping => none
 
 def parseEvent (text : String) : Option Event :=
   match text.splitOn " " with

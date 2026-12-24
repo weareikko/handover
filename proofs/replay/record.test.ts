@@ -36,6 +36,29 @@ function stopsAfterSigterm({ steps }: Trace): boolean {
   return false;
 }
 
+/** A replacement from before a reload serves the app, then leaves when a newer process listens. */
+function standsIn({ steps }: Trace): boolean {
+  const forked = new Set<string>();
+  let previous = new Set<string>();
+  const standIns = new Set<string>();
+  for (const { event, effects } of steps) {
+    if (event === 'stop' || effects.some((effect) => effect.startsWith('end '))) return false;
+    const [name, id] = event.split(' ');
+    if (name === 'listening') {
+      if ([...standIns].some((worker) => effects.includes(`disconnect ${worker}`))) return true;
+      if (previous.has(id!) && effects.length === 0) standIns.add(id!);
+    }
+    for (const effect of effects) {
+      if (effect.startsWith('fork ')) forked.add(effect.slice('fork '.length));
+    }
+    if (effects.includes('reload ok')) {
+      previous = new Set(forked);
+      standIns.clear();
+    }
+  }
+  return false;
+}
+
 /** A stop between the start of a reload and its result. */
 function stopsDuringReload({ steps }: Trace): boolean {
   let reloading = false;
@@ -73,6 +96,7 @@ const cases: Record<string, (trace: Trace) => boolean> = {
   'full stop with code 1': (trace) => has(trace, 'end 1'),
   'stop during a reload': stopsDuringReload,
   'stop after the SIGTERM of a process': stopsAfterSigterm,
+  'replacement that serves until the last code starts again': standsIn,
   'replacement that arrives after a reload': ({ steps }) =>
     steps.some(
       ({ event, effects }) =>

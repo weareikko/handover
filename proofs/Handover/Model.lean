@@ -89,6 +89,8 @@ inductive Obs where
   | roundStart
   /-- The process enters `#active`: it is in service. -/
   | serve (w : Nat)
+  /-- The process enters `#standIns`: it serves the app until the last code starts again. -/
+  | standIn (w : Nat)
   /-- `#retire` starts for this process. -/
   | retire (w : Nat)
   /-- `#stopping` becomes true: a full stop starts. -/
@@ -114,6 +116,10 @@ structure State where
   nextTimer : Nat := 0
   alive : List Nat := []
   active : List Nat := []
+  /-- `#standIns`: the processes in service that started before the last reload. -/
+  standIns : List Nat := []
+  /-- `#starting`: the processes that do not listen yet. -/
+  starting : List Nat := []
   connected : List Nat := []
   listened : List Nat := []
   /-- `#terminated`. -/
@@ -195,7 +201,8 @@ def fork (cfg : Config) (s : State) : State × Option Nat :=
     let s := { s with forks := w + 1 }
     if cfg.throws w then (s.emit (.forkFailed w), none)
     else
-      let s := { s with alive := s.alive ++ [w], connected := s.connected ++ [w] }
+      let s := { s with
+        alive := s.alive ++ [w], connected := s.connected ++ [w], starting := s.starting ++ [w] }
       ((s.emit (.forked w)).arm (.start w), some w)
 
 /-- The end of the loop of `reload`. -/
@@ -221,9 +228,9 @@ def beginReload (cfg : Config) (s : State) : State :=
 def nextRound (cfg : Config) (ok replaced : Bool) (s : State) : State :=
   if s.pending ∧ s.stopping = false then s.beginRound cfg else s.finishReload ok replaced
 
-/-- `#active = ...`. -/
+/-- `#active = ...`, for the processes of a start. -/
 def putInService (ws : List Nat) (s : State) : State :=
-  { s with active := ws, log := (ws.map Obs.serve).reverse ++ s.log }
+  { s with active := ws, standIns := [], log := (ws.map Obs.serve).reverse ++ s.log }
 
 /-- `#startAll` throws: its `catch`, then the `catch` of `#replaceAll` or of `run`. -/
 def startAllFailed (cfg : Config) (batch : List Nat) (s : State) : State :=
@@ -263,7 +270,7 @@ def replaceFailed (generation : Nat) (s : State) : State :=
   if s.stopping then s
   else
     let s := s.emit .replaceFailed
-    if s.active = [] ∧ s.reloading = false then s.stopAll 1 else s.arm (.retry generation)
+    if s.active = [] ∧ s.starting = [] then s.stopAll 1 else s.arm (.retry generation)
 
 /-- One turn of the loop of `#replaceOne`, up to its next wait. -/
 def replaceOne (cfg : Config) (generation : Nat) (s : State) : State :=
@@ -273,11 +280,26 @@ def replaceOne (cfg : Config) (generation : Nat) (s : State) : State :=
     | (s, none) => s.replaceFailed generation
   else s
 
+/-- `#active.add`. -/
+def serveOne (w : Nat) (s : State) : State := { s with active := s.active ++ [w] }.emit (.serve w)
+
+/-- The end of `#putInService`: a stand-in leaves when enough other processes are in service. -/
+def relieve (cfg : Config) (s : State) : State :=
+  match s.standIns with
+  | [] => s
+  | w :: _ =>
+    if s.active.length ≤ cfg.workers then s
+    else
+      { s with
+        active := s.active.filter (· ≠ w), standIns := s.standIns.filter (· ≠ w) }.retire w
+
 /-- `#replaceOne` continues after the wait for `w`. -/
-def replacerSettled (w generation : Nat) (ok : Bool) (s : State) : State :=
+def replacerSettled (cfg : Config) (w generation : Nat) (ok : Bool) (s : State) : State :=
   let s := { s with replacing := s.replacing.filter (·.1 ≠ w) }
   if ok then
-    if generation = s.generation then { s with active := s.active ++ [w] }.emit (.serve w)
+    if generation = s.generation then (s.serveOne w).relieve cfg
+    else if s.active.length < cfg.workers then
+      { s.emit (.standIn w) with standIns := s.standIns ++ [w] }.serveOne w
     else s.retire w
   else s.replaceFailed generation
 
@@ -288,11 +310,11 @@ def settle (cfg : Config) (w : Nat) (ok : Bool) (s : State) : State :=
     if current = w then s.mainSettled cfg batch w ok
     else
       match s.replacing.lookup w with
-      | some generation => s.replacerSettled w generation ok
+      | some generation => s.replacerSettled cfg w generation ok
       | none => s
   | .idle =>
     match s.replacing.lookup w with
-    | some generation => s.replacerSettled w generation ok
+    | some generation => s.replacerSettled cfg w generation ok
     | none => s
 
 /-- `reload`. -/
@@ -312,7 +334,8 @@ def isPossible (s : State) : Event → Bool
 /-- The end of a timer. -/
 def fire (cfg : Config) (p : Purpose) (s : State) : State :=
   match p with
-  | .start w => (s.emit (.sigkill w)).settle cfg w false
+  | .start w =>
+    ({ s with starting := s.starting.filter (· ≠ w) }.emit (.sigkill w)).settle cfg w false
   | .drain w => s.terminate w
   | .stop w => s.emit (.sigkill w)
   | .channel w => s.leave w
@@ -322,6 +345,7 @@ def fire (cfg : Config) (p : Purpose) (s : State) : State :=
 def hears (w : Nat) (s : State) : State :=
   { s with
     listened := s.listened ++ [w]
+    starting := s.starting.filter (· ≠ w)
     timers := s.timers.filter (·.2 ≠ .start w) }
 
 /-- The process `w` is gone: the end of its timers, and of its places in the sets. -/
@@ -330,6 +354,8 @@ def remove (w : Nat) (s : State) : State :=
     alive := s.alive.filter (· ≠ w)
     connected := s.connected.filter (· ≠ w)
     active := s.active.filter (· ≠ w)
+    standIns := s.standIns.filter (· ≠ w)
+    starting := s.starting.filter (· ≠ w)
     timers := s.timers.filter fun x =>
       x.2 ≠ Purpose.start w ∧ x.2 ≠ Purpose.drain w ∧ x.2 ≠ Purpose.stop w ∧ x.2 ≠ Purpose.channel w }
 
@@ -337,15 +363,18 @@ def remove (w : Nat) (s : State) : State :=
 def removeUnborn (w : Nat) (s : State) : State :=
   { s with
     alive := s.alive.filter (· ≠ w)
+    starting := s.starting.filter (· ≠ w)
     timers := s.timers.filter (·.2 ≠ .start w) }
 
 /-- The listener of `exit`. -/
 def exited (cfg : Config) (w : Nat) (early : Bool) (s : State) : State :=
   let wasActive := w ∈ s.active
+  let stoodIn := w ∈ s.standIns
   let s := (s.remove w).finishWhenEmpty
   if wasActive ∧ s.stopping = false then
     let s := s.emit (.crashed w)
-    if early then s.arm (.retry s.generation) else s.replaceOne cfg s.generation
+    if stoodIn then s
+    else if early then s.arm (.retry s.generation) else s.replaceOne cfg s.generation
   else s.settle cfg w false
 
 def handle (cfg : Config) (s : State) : Event → State

@@ -40,6 +40,7 @@
 - `cluster.setupPrimary()` cannot choose the Node.js binary: `start.ts` changes `process.execPath` only during the synchronous `cluster.fork()`.
 - Do not name an option `--env-file`: Node.js reads it itself, even after the name of the script.
 - A reload asked during a reload starts one more round, so that the last code wins.
+- A replacement that started before a reload serves only while processes are missing (`#standIns`). `run()` ends by itself only when no process is in service and none is starting.
 
 ## Testing guidance
 

@@ -57,6 +57,25 @@ theorem failed_first_start_drains :
       .ended 1 ∈ (exec two [.listening 0, .exit 1 false, .exit 0 false]).log := by
   decide
 
+/-- Both processes stop, and one replacement too. The other replacement (3) still starts: no stop. When it stops,
+nothing is left. -/
+theorem gives_up_last :
+    .stopping ∉ (exec two (started ++ [.exit 0 false, .exit 1 false, .exit 2 false])).log ∧
+      .ended 1 ∈ (exec two (started ++ [.exit 0 false, .exit 1 false, .exit 2 false,
+        .exit 3 false])).log := by
+  decide
+
+/-- The process 0 stops and the process 2 replaces it, but a reload succeeds first (3, 4). -/
+def late : List Event :=
+  started ++ [.exit 0 false, .request, .listening 3, .listening 4, .exit 3 false, .listening 2]
+
+/-- The process 3 then stops: the process 2 serves until the process 5, with the last code, listens. -/
+theorem stand_in_serves_then_leaves :
+    (exec two late).active = [4, 2] ∧ (exec two late).standIns = [2] ∧
+      (exec two (late ++ [.listening 5])).active = [4, 5] ∧
+      .disconnect 2 ∈ (exec two (late ++ [.listening 5])).log := by
+  decide
+
 theorem stop_ends :
     .ended 0 ∈ (exec two (started ++ [.stop, .exit 0 false, .exit 1 false])).log := by
   decide
