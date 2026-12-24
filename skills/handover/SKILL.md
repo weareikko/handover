@@ -47,7 +47,7 @@ handover activate <release> --current <link> --pidfile <file> [--restart <comman
 | `--drain-timeout <seconds>` | Time for an old process to finish its requests, before `SIGTERM`       | `10`                  |
 | `--stop-timeout <seconds>`  | Time between `SIGTERM` and `SIGKILL`                                   | `10`                  |
 
-Relative paths: `<file>`, `--dotenv` and `--node` start from `--cwd`. **`--cwd`, `--pidfile`, `--current` and the release of `activate` start from the directory where the command runs.** Use absolute paths for these.
+Relative paths: `<file>`, `--dotenv` and `--node` start from `--cwd`. **`--cwd`, `--pidfile`, `--current` and the release of `activate` start from the directory where the command runs.** Use absolute paths for these. A time is 2147483 seconds at most (24 days).
 
 | Option of `activate`  | Role                                                                        | Default |
 | --------------------- | --------------------------------------------------------------------------- | ------- |
@@ -69,7 +69,7 @@ Signals to the `handover` process: `SIGHUP` reloads, `SIGTERM` and `SIGINT` stop
 
 `start` ends with `0` after a stop signal, `1` when the app cannot start, and `2` for wrong options.
 
-`handover` writes the PID file only when all the processes listen, and are healthy with `--health`: the file shows that the app is ready. The result of the last reload is in `<pidfile>.status`: `{"ok":true}` or `{"ok":false,"error":"…"}`. With `"replaced":true` after a failure, a version that started during this reload is in service, not only the previous one.
+`handover` writes the PID file only when all the processes listen, and are healthy with `--health`: the file shows that the app is ready. The result of the last reload is in `<pidfile>.status`: `{"ok":true}` or `{"ok":false,"error":"…"}`, with the time of the request in `requestedAt`, on the monotonic clock of the system. With `"replaced":true` after a failure, a version that started during this reload is in service, not only the previous one.
 
 ## Set up a project
 

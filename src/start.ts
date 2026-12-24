@@ -3,7 +3,7 @@ import { accessSync, constants } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { StartConfig } from './config.js';
 import { errorMessage } from './errors.js';
-import { removePid, runningApp, writePid, writeStatus } from './pidfile.js';
+import { now, removePid, runningApp, writePid, writeStatus } from './pidfile.js';
 import { preload } from './preload.js';
 import { Supervisor, type WorkerLike } from './supervisor.js';
 
@@ -60,6 +60,7 @@ export async function start(config: StartConfig, runtime: StartRuntime): Promise
   if (config.envFile) execArgv.push(`--env-file=${config.envFile}`);
   runtime.setupPrimary({ exec: config.entry, args: config.args, cwd: config.cwd, execArgv });
 
+  let requestedAt = now();
   const supervisor = new Supervisor({
     fork: () => runtime.fork(config.node),
     workers: config.workers,
@@ -72,12 +73,15 @@ export async function start(config: StartConfig, runtime: StartRuntime): Promise
       if (pidfile) writePid(pidfile);
     },
     onReload: (result) => {
-      if (pidfile) writeStatus(pidfile, result);
+      if (pidfile) writeStatus(pidfile, result, requestedAt);
     },
   });
 
   let stopped = false;
-  const reload = (): void => void supervisor.reload();
+  const reload = (): void => {
+    requestedAt = now();
+    void supervisor.reload();
+  };
   const stop = (): void => {
     stopped = true;
     supervisor.stop();

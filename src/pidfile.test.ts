@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RefusedError, ReloadError } from './errors.js';
 import {
+  now,
   type Processes,
   processes,
   removePid,
@@ -96,11 +97,11 @@ describe('writerOf', () => {
 describe('requestReload', () => {
   it('ignores an old status and waits for the new one', async () => {
     writeFileSync(pidfile, '123');
-    writeStatus(pidfile, { ok: false, error: 'old' });
+    writeStatus(pidfile, { ok: false, error: 'old' }, now());
     const calls: unknown[] = [];
     const kill: Processes['kill'] = (pid, signal) => {
       calls.push([pid, signal, existsSync(statusFile(pidfile))]);
-      if (calls.length === 3) writeStatus(pidfile, { ok: true });
+      if (calls.length === 3) writeStatus(pidfile, { ok: true }, now());
     };
     await requestReload(pidfile, 2000, system(kill));
     expect(calls).toEqual([
@@ -113,17 +114,38 @@ describe('requestReload', () => {
   it('fails when the new version does not start', async () => {
     writeFileSync(pidfile, '123');
     const kill: Processes['kill'] = (_pid, signal) => {
-      if (signal === 'SIGHUP') writeStatus(pidfile, { ok: false, error: 'code 1' });
+      if (signal === 'SIGHUP') writeStatus(pidfile, { ok: false, error: 'code 1' }, now());
     };
     await expect(requestReload(pidfile, 2000, system(kill))).rejects.toThrow(
       'The new version did not start: code 1',
     );
   });
 
+  it('ignores the result of an earlier request that comes just before the signal', async () => {
+    writeFileSync(pidfile, '123');
+    const earlier = now();
+    let polls = 0;
+    const kill: Processes['kill'] = (_pid, signal) => {
+      if (signal === 'SIGHUP') writeStatus(pidfile, { ok: true }, earlier);
+      else polls += 1;
+      if (polls === 3) writeStatus(pidfile, { ok: false, error: 'code 1' }, now());
+    };
+    await expect(requestReload(pidfile, 2000, system(kill))).rejects.toThrow('code 1');
+  });
+
+  it('accepts the result of an older version of handover', async () => {
+    writeFileSync(pidfile, '123');
+    const kill: Processes['kill'] = (_pid, signal) => {
+      if (signal === 'SIGHUP') writeFileSync(statusFile(pidfile), '{"ok":true}');
+    };
+    await expect(requestReload(pidfile, 2000, system(kill))).resolves.toBeUndefined();
+  });
+
   it('says that the previous version is not alone in service any more', async () => {
     writeFileSync(pidfile, '123');
     const kill: Processes['kill'] = (_pid, signal) => {
-      if (signal === 'SIGHUP') writeStatus(pidfile, { ok: false, error: 'code 1', replaced: true });
+      if (signal !== 'SIGHUP') return;
+      writeStatus(pidfile, { ok: false, error: 'code 1', replaced: true }, now());
     };
     const error = await requestReload(pidfile, 2000, system(kill)).catch((reason) => reason);
     expect(error).toBeInstanceOf(ReloadError);

@@ -44,7 +44,7 @@ handover [start] <file> [options] [-- <arguments of the app>]
 | `--drain-timeout <seconds>` | Time for an old process to finish its requests, before `SIGTERM`          | `10`                         |
 | `--stop-timeout <seconds>`  | Time between `SIGTERM` and `SIGKILL`                                      | `10`                         |
 
-`<file>` is relative to `--cwd`. A variable that already exists in the environment has priority over `--dotenv`. To give options to Node.js, use `NODE_OPTIONS`.
+`<file>` is relative to `--cwd`. A variable that already exists in the environment has priority over `--dotenv`. To give options to Node.js, use `NODE_OPTIONS`. A time is 2147483 seconds at most (24 days), the longest timer of Node.js.
 
 | Signal              | Effect             |
 | ------------------- | ------------------ |

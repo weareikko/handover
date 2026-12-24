@@ -32,8 +32,31 @@ export function removePid(pidfile: string): void {
   if (read(pidfile) === String(process.pid)) rmSync(pidfile, { force: true });
 }
 
-export function writeStatus(pidfile: string, result: ReloadResult): void {
-  writeAtomic(statusFile(pidfile), JSON.stringify(result));
+interface Status extends ReloadResult {
+  /**
+   * When `handover` got the last request that this result answers, on the clock of `now()`.
+   * A running process of an older version does not write it.
+   */
+  requestedAt?: string;
+}
+
+/** All the processes of the machine read the same clock, which never goes back. */
+export const now = (): bigint => process.hrtime.bigint();
+
+export function writeStatus(pidfile: string, result: ReloadResult, requestedAt: bigint): void {
+  const status: Status = { ...result, requestedAt: String(requestedAt) };
+  writeAtomic(statusFile(pidfile), JSON.stringify(status));
+}
+
+/** The result of a request, but not of an earlier one. */
+function readStatus(pidfile: string, requestedAt: bigint): ReloadResult | undefined {
+  const content = read(statusFile(pidfile));
+  if (!content) return undefined;
+  const status = JSON.parse(content) as Status;
+  if (status.requestedAt !== undefined && BigInt(status.requestedAt) < requestedAt) {
+    return undefined;
+  }
+  return status;
 }
 
 /** What this package needs to know about the processes of the machine. */
@@ -83,7 +106,7 @@ export function writerOf(
 ): number | undefined {
   const pid = Number(read(path));
   if (!Number.isInteger(pid) || pid <= 0 || !isAlive(pid, system)) return undefined;
-  const now = Date.now();
+  const readAt = Date.now();
   const writtenAt = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
   if (writtenAt === undefined) return undefined;
   let description: string;
@@ -95,7 +118,7 @@ export function writerOf(
   }
   const [, elapsed, args] = /^(\S+)\s+(.*)$/s.exec(description) ?? [];
   if (elapsed === undefined || args === undefined) return undefined;
-  if (now - elapsedTime(elapsed) > writtenAt + CLOCK_MARGIN) return undefined;
+  if (readAt - elapsedTime(elapsed) > writtenAt + CLOCK_MARGIN) return undefined;
   return command && !command.test(args) ? undefined : pid;
 }
 
@@ -118,6 +141,8 @@ export async function requestReload(
   }
 
   rmSync(statusFile(pidfile), { force: true });
+  // An earlier reload can still write its result, also between this line and the signal.
+  const requestedAt = now();
   try {
     system.kill(pid, 'SIGHUP');
   } catch (error) {
@@ -131,9 +156,8 @@ export async function requestReload(
   while (Date.now() < end) {
     // oxlint-disable-next-line no-await-in-loop -- poll the status file
     await delay(POLL_INTERVAL);
-    const status = read(statusFile(pidfile));
-    if (status) {
-      const result = JSON.parse(status) as ReloadResult;
+    const result = readStatus(pidfile, requestedAt);
+    if (result) {
       if (result.ok) return;
       if (result.replaced) throw new ReplacedError(result.error);
       throw new RefusedError(result.error);

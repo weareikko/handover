@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import {
   appendFileSync,
   cpSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -17,6 +18,7 @@ import { text as readText } from 'node:stream/consumers';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { processes, requestReload, statusFile } from './pidfile.js';
 import { BIN, freePort } from './test-site.js';
 import { makeDirectory } from './test-utils.js';
 
@@ -270,6 +272,29 @@ describe('handover', () => {
     release('v2', { source: BROKEN });
     await expect(reload()).resolves.toBe(1);
     await expect(get()).resolves.toMatch(/^v1 /);
+  });
+
+  it('gives to a request its own result, not the one of the reload before it', async () => {
+    const pidfile = join(directory, 'app.pid');
+    const wait = 'await new Promise((resolve) => setTimeout(resolve, 1500));\nconst server =';
+    release('v2', { source: APP.replace('const server =', wait) });
+    app.kill('SIGHUP');
+    await vi.waitFor(() => expect(startedPids()).toHaveLength(2), { timeout: 5000 });
+    // Time to read the wrong result.
+    release('v3', { source: `setTimeout(() => { ${BROKEN} }, 500)` });
+    const request_ = requestReload(pidfile, 10_000, {
+      ...processes,
+      // The first reload ends after the look at its old result, and before the signal.
+      kill: (pid, signal) => {
+        if (signal === 'SIGHUP') {
+          const end = Date.now() + 5000;
+          while (!existsSync(statusFile(pidfile)) && Date.now() < end);
+        }
+        return process.kill(pid, signal);
+      },
+    });
+    await expect(request_).rejects.toThrow('The new version did not start');
+    await expect(get()).resolves.toMatch(/^v2 /);
   });
 
   it('starts a new process when one is killed', async () => {

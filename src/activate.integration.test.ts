@@ -189,7 +189,7 @@ describe('handover activate', () => {
     expect(errors).toEqual([]);
     // The new version can go in service for a moment. The last word is for the link.
     await vi.waitFor(
-      () => expect(readFileSync(site.path('app.pid.status'), 'utf8')).toBe('{"ok":true}'),
+      () => expect(readFileSync(site.path('app.pid.status'), 'utf8')).toContain('{"ok":true,'),
       { timeout: 10_000 },
     );
     await expect(site.version()).resolves.toBe('v1');
