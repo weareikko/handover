@@ -298,6 +298,40 @@ describe('Supervisor', () => {
     expect(forked[0]?.connected).toBe(false);
   });
 
+  it('says that a newer version is in service when only the last round fails', async () => {
+    const { supervisor, forked, behavior, log, onReload } = setup();
+    void supervisor.run();
+    await flush();
+    behavior.next = 'silent';
+    const reload = supervisor.reload();
+    await supervisor.reload();
+    behavior.next = 'crash';
+    forked[1]!.listen();
+    await reload;
+    expect(forked[0]?.connected).toBe(false);
+    expect(forked[1]?.connected).toBe(true);
+    expect(onReload.mock.calls).toEqual([
+      [{ ok: false, error: 'the process exited with code 1', replaced: true }],
+    ]);
+    expect(log).toHaveBeenLastCalledWith(
+      'Reload failed, a version that started during this reload is in service: the process exited with code 1',
+    );
+  });
+
+  it('says that a process that crashed during the reload is replaced', async () => {
+    const { supervisor, forked, behavior, onReload } = setup({ workers: 2 });
+    void supervisor.run();
+    await flush(5000);
+    behavior.next = 'silent';
+    const reload = supervisor.reload();
+    behavior.next = 'listen';
+    forked[0]!.exit(1);
+    await flush();
+    forked[2]!.exit(1);
+    await reload;
+    expect(onReload).toHaveBeenCalledWith(expect.objectContaining({ ok: false, replaced: true }));
+  });
+
   it('reloads after the start when the reload came too early', async () => {
     const { supervisor, forked, onReload } = setup();
     void supervisor.run();

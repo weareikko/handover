@@ -16,7 +16,7 @@ function failsAfterSuccess({ steps }: Trace): boolean {
   let replaced = false;
   for (const effect of steps.flatMap(({ effects }) => effects)) {
     if (effect === 'round ok') replaced = true;
-    if (effect === 'reload failed' && replaced) return true;
+    if (effect === 'reload failed replaced' && replaced) return true;
     if (effect.startsWith('reload ')) replaced = false;
   }
   return false;
@@ -43,7 +43,8 @@ const cases: Record<string, (trace: Trace) => boolean> = {
   'failed reload after a process listened': ({ steps }) =>
     steps.some(
       ({ effects }) =>
-        effects.includes('round failed') && effects.some((effect) => effect.endsWith('drain')),
+        effects.some((effect) => effect.startsWith('round failed')) &&
+        effects.some((effect) => effect.endsWith('drain')),
     ),
   'first start that fails after a process listened': ({ steps }) =>
     steps.some(
@@ -93,6 +94,7 @@ describe('record', () => {
         order: corrupt(text, /(disconnect \d+);(arm \d+ drain)/, '$2;$1'),
         fork: corrupt(text, /;fork \d+/, ''),
         result: corrupt(text, /reload failed/, 'reload ok'),
+        service: corrupt(text, /reload failed replaced/, 'reload failed'),
         timer: corrupt(text, /\|(\d+),\d+\n/, '|$1\n'),
       };
       for (const [name, value] of Object.entries(wrong)) {

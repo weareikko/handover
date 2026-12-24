@@ -106,6 +106,26 @@ describe('handover activate', () => {
     expect(restarts()).toBe(1);
   });
 
+  it('puts the previous release back when the new one starts, then fails in the same reload', async () => {
+    await deployed();
+    // The first process of this release listens after 500 ms, the next one stops.
+    const listen = `import('node:fs').then(({ mkdirSync }) => {
+      if (!mkdirSync('started', { recursive: true })) throw new Error('broken');
+      setTimeout(() => server.listen(port, '127.0.0.1'), 500);
+    })`;
+    site.build('v2', { listen });
+    const activation = activate('v2');
+    await vi.waitUntil(() => existsSync(site.path('releases', 'v2', 'started')), {
+      timeout: 10_000,
+    });
+    process.kill(site.pid(), 'SIGHUP');
+    const { code, text } = await activation;
+    expect(code).toBe(1);
+    expect(text).toContain(`The previous release is in service: ${site.path('releases', 'v1')}`);
+    expect(active()).toBe('v1');
+    await expect(site.version()).resolves.toBe('v1');
+  });
+
   it('writes a relative link back as it was', async () => {
     await deployed();
     rmSync(site.path('current'));

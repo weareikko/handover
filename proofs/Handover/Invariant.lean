@@ -15,10 +15,13 @@ def Left (l : List Obs) (w : Nat) : Prop :=
 def Signaled (l : List Obs) (w : Nat) : Prop :=
   Obs.sigterm w ∈ l ∨ Obs.sigkill w ∈ l
 
-/-- What happened since the start of the last round of a reload. -/
-def round : List Obs → List Obs
+/-- What happened since the last entry `m`. -/
+def since (m : Obs) : List Obs → List Obs
   | [] => []
-  | o :: l => if o = .roundStart then [] else o :: round l
+  | o :: l => if o = m then [] else o :: since m l
+
+/-- What happened since the start of the last round of a reload. -/
+abbrev round : List Obs → List Obs := since .roundStart
 
 /-- In service: it entered service, and it is neither retired nor dead. -/
 def InService (l : List Obs) (w : Nat) : Prop :=
@@ -41,7 +44,7 @@ def Allowed (cfg : Config) (o : Obs) (l : List Obs) : Prop :=
   | .ev (.fire t) => ∃ p, .armed t p ∈ l
   | .forked w => .stopping ∉ l ∧ .startFailed ∉ l ∧ .forked w ∉ l
   | .serve w =>
-    .forked w ∈ l ∧ .ev (.listening w) ∈ l ∧ ¬ Dead l w ∧ .retire w ∉ l ∧
+    .serve w ∉ l ∧ .forked w ∈ l ∧ .ev (.listening w) ∈ l ∧ ¬ Dead l w ∧ .retire w ∉ l ∧
       (Signaled l w → .stopping ∈ l)
   | .retire w => .retire w ∉ l ∧ (.serve w ∈ l → ∃ fresh, w ∉ fresh ∧ Complete cfg l fresh)
   | .disconnect w =>
@@ -61,11 +64,13 @@ def Allowed (cfg : Config) (o : Obs) (l : List Obs) : Prop :=
     ∃ t rest, l = .ev (.fire t) :: rest ∧
       (.armed t (.stop w) ∈ rest ∨
         (.armed t (.start w) ∈ rest ∧ .ev (.listening w) ∉ l ∧ .serve w ∉ l))
-  | .roundFailed => .roundStart ∈ l ∧ ∀ w, .retire w ∈ round l → .serve w ∉ l
-  | .onReload true =>
+  | .roundFailed replaced =>
+    .roundStart ∈ l ∧ (∀ w, .retire w ∈ round l → .serve w ∉ l) ∧ .reloadStart ∈ l ∧
+      (replaced = true ↔ ∃ w, InService l w ∧ .serve w ∈ since .reloadStart l)
+  | .onReload true _ =>
     .stopping ∉ l ∧ .ev .request ∉ round l ∧
       ∃ fresh, Complete cfg l fresh ∧ ∀ w, InService l w → w ∈ fresh
-  | .onReload false => .stopping ∉ l ∧ ∃ rest, l = .roundFailed :: rest
+  | .onReload false replaced => .stopping ∉ l ∧ ∃ rest, l = .roundFailed replaced :: rest
   | .startFailed => ∀ w, .serve w ∉ l
   | .ended _ => (.stopping ∈ l ∨ .startFailed ∈ l) ∧ ∀ w, .forked w ∈ l → Dead l w
   | _ => True
@@ -102,14 +107,14 @@ structure Core (cfg : Config) (old : List Nat) (s : State) : Prop where
   exitCode : s.exitCode ≠ none → .stopping ∈ s.log ∨ .startFailed ∈ s.log
   failed : .startFailed ∈ s.log → ∀ w, .serve w ∉ s.log
 
-theorem mem_round_cons {x o : Obs} {l : List Obs} :
-    x ∈ round (o :: l) ↔ o ≠ .roundStart ∧ (x = o ∨ x ∈ round l) := by
-  grind [round]
+theorem mem_round_cons {m x o : Obs} {l : List Obs} :
+    x ∈ since m (o :: l) ↔ o ≠ m ∧ (x = o ∨ x ∈ since m l) := by
+  grind [since]
 
-theorem mem_of_mem_round {x : Obs} {l : List Obs} (h : x ∈ round l) : x ∈ l := by
+theorem mem_of_mem_round {m x : Obs} {l : List Obs} (h : x ∈ since m l) : x ∈ l := by
   induction l with
-  | nil => simp [round] at h
-  | cons o l ih => grind [round]
+  | nil => simp [since] at h
+  | cons o l ih => grind [since]
 
 /-- A log that grows by entries of the kind `K`. -/
 def Grow (K : Obs → Prop) (l l' : List Obs) : Prop :=
@@ -142,20 +147,20 @@ theorem mem_or (h : Grow K l l') {o : Obs} (ho : o ∈ l') : o ∈ l ∨ K o := 
   obtain ⟨a, rfl, _⟩ := h
   grind
 
-theorem round_append {new l : List Obs} (h : ∀ o ∈ new, o ≠ .roundStart) :
-    round (new ++ l) = new ++ round l := by
+theorem round_append {m : Obs} {new l : List Obs} (h : ∀ o ∈ new, o ≠ m) :
+    since m (new ++ l) = new ++ since m l := by
   induction new with
   | nil => rfl
-  | cons o new ih => grind [round]
+  | cons o new ih => grind [since]
 
-theorem mem_round (h : Grow K l l') (hK : ¬ K .roundStart) {o : Obs} (ho : o ∈ round l) :
-    o ∈ round l' := by
+theorem mem_round {m : Obs} (h : Grow K l l') (hK : ¬ K m) {o : Obs} (ho : o ∈ since m l) :
+    o ∈ since m l' := by
   obtain ⟨a, rfl, ha⟩ := h
   rw [round_append (by grind)]
   simp [ho]
 
-theorem mem_round_or (h : Grow K l l') (hK : ¬ K .roundStart) {o : Obs} (ho : o ∈ round l') :
-    o ∈ round l ∨ K o := by
+theorem mem_round_or {m : Obs} (h : Grow K l l') (hK : ¬ K m) {o : Obs} (ho : o ∈ since m l') :
+    o ∈ since m l ∨ K o := by
   obtain ⟨a, rfl, ha⟩ := h
   rw [round_append (by grind)] at ho
   grind
@@ -169,9 +174,9 @@ namespace Core
 /-- An entry that says nothing about a process or a timer. -/
 def Neutral : Obs → Prop
   | .ev .request | .ev .stop | .ev (.childError _) | .ev (.fire _) => True
-  | .forkFailed _ | .onReady | .onReload _ | .ended _ => True
-  | .roundOk | .roundFailed | .crashed _ | .replaceFailed | .childLog _ => True
-  | .roundStart => True
+  | .forkFailed _ | .onReady | .onReload _ _ | .ended _ => True
+  | .roundOk | .roundFailed _ | .crashed _ | .replaceFailed | .childLog _ => True
+  | .roundStart | .reloadStart => True
   | _ => False
 
 theorem emit {o : Obs} (h : Core cfg old s) (hn : Neutral o) (ha : Allowed cfg o s.log) :
@@ -260,6 +265,7 @@ structure Same (s s' : State) : Prop where
   ready : s'.ready = s.ready
   reloading : s'.reloading = s.reloading
   pending : s'.pending = s.pending
+  before : s'.before = s.before
 
 theorem Same.refl : Same s s := by constructor <;> rfl
 
@@ -373,6 +379,7 @@ structure Kept (s s' : State) : Prop where
   ready : s'.ready = s.ready
   reloading : s'.reloading = s.reloading
   pending : s'.pending = s.pending
+  before : s'.before = s.before
   stopping : s'.stopping = s.stopping
 
 theorem fork_some {s' : State} {w : Nat} (h : Core cfg old s) (ho : .startFailed ∉ s.log)
@@ -417,6 +424,47 @@ theorem fork_none {s' : State} (h : Core cfg old s) (hf : s.fork cfg = (s', none
       constructor <;> simp only at * <;> grind
     · simp at hf
 
+/-- What `before` is, during a reload: the processes in service that did not start to serve since. -/
+structure Before (s : State) : Prop where
+  started : .reloadStart ∈ s.log
+  old : ∀ w ∈ s.before, .serve w ∈ s.log ∧ .serve w ∉ since .reloadStart s.log
+  rest : ∀ w, InService s.log w → .serve w ∈ since .reloadStart s.log ∨ w ∈ s.before
+
+theorem Before.congr {s' : State} (h : Before s) (hl : s'.log = s.log)
+    (hb : s'.before = s.before) : Before s' := by
+  obtain ⟨a, b, c⟩ := h
+  constructor <;> simpa only [hl, hb]
+
+theorem Before.grow {K : Obs → Prop} {s' : State} (h : Before s) (g : Grow K s.log s'.log)
+    (hK : ¬ K .reloadStart) (hs : ∀ w, K (.serve w) → .serve w ∉ s.log)
+    (hb : s'.before = s.before) : Before s' := by
+  have h1 := fun o => g.mem (o := o)
+  have h2 := fun o => g.mem_or (o := o)
+  have h3 := fun o => g.mem_round hK (o := o)
+  have h4 := fun o => g.mem_round_or hK (o := o)
+  have h5 : ∀ w, .serve w ∈ s'.log → .serve w ∈ s.log ∨ .serve w ∈ since .reloadStart s'.log := by
+    obtain ⟨new, hn, hk⟩ := g
+    rw [hn, Grow.round_append (by grind)]
+    simp only [List.mem_append]
+    grind
+  cases h
+  constructor
+  · grind
+  · rw [hb]; grind
+  · rw [hb]
+    intro w hw
+    simp only [InService, Dead] at *
+    grind
+
+/-- The result of a round that fails says if a process in service started during the reload. -/
+theorem Before.replaced (h : Before s) (hc : Core cfg [] s) :
+    s.replaced = true ↔ ∃ w, InService s.log w ∧ .serve w ∈ since .reloadStart s.log := by
+  have ha := hc.active
+  have := h.old
+  have := h.rest
+  simp only [State.replaced, List.any_eq_true, decide_eq_true_eq]
+  grind
+
 /-- What a start needs while it runs: the first start, or a round of a reload. -/
 structure Phase (s : State) : Prop where
   reloading : s.reloading = s.ready
@@ -426,6 +474,7 @@ structure Phase (s : State) : Prop where
   request : s.ready = true → s.stopping = false → s.pending = false →
     .ev .request ∉ round s.log
   failed : .startFailed ∉ s.log
+  before : s.ready = true → Before s
 
 /-- The processes of a start that listened. -/
 structure Batch (s : State) (batch : List Nat) : Prop where
@@ -457,7 +506,7 @@ structure Inv (cfg : Config) (skip : Option Nat) (s : State) : Prop where
 
 /-- An entry that keeps `New`, `Phase` and `Batch`. `P`: the processes that can get a signal. -/
 def Harmless (P : Nat → Prop) : Obs → Prop
-  | .serve _ | .retire _ | .roundStart | .ev .request | .startFailed => False
+  | .serve _ | .retire _ | .roundStart | .reloadStart | .ev .request | .startFailed => False
   | .sigterm w | .sigkill w => P w
   | _ => True
 
@@ -476,11 +525,13 @@ theorem New.grow {l l' : List Obs} {w : Nat} (h : New l w) (g : Grow (Harmless P
 
 theorem Phase.grow (h : Phase s) (g : Grow (Harmless P) s.log s'.log)
     (hr : s'.ready = s.ready) (hl : s'.reloading = s.reloading) (hp : s'.pending = s.pending)
-    (hs : s'.stopping = false → s.stopping = false) : Phase s' := by
+    (hb : s'.before = s.before) (hs : s'.stopping = false → s.stopping = false) : Phase s' := by
   have h1 := fun o => g.mem (o := o)
   have h2 := fun o => g.mem_or (o := o)
   have h3 := fun o => g.mem_round not_harmless_roundStart (o := o)
   have h4 := fun o => g.mem_round_or not_harmless_roundStart (o := o)
+  have h5 : s.ready = true → Before s' := fun h' =>
+    (h.before h').grow g (by simp [Harmless]) (by simp [Harmless]) hb
   cases h
   constructor <;> grind [Harmless]
 
@@ -499,7 +550,7 @@ theorem Inv.grow {skip : Option Nat} (h : Inv cfg none s) (hc : Core cfg [] s')
     (hst : ∀ v, P v → New s.log v →
       .stopping ∈ s'.log ∨ (skip = some v ∧ .ev (.listening v) ∉ s.log))
     (hm : s'.main = s.main) (hq : s'.replacing = s.replacing) (hr : s'.ready = s.ready)
-    (hl : s'.reloading = s.reloading) (hp : s'.pending = s.pending)
+    (hl : s'.reloading = s.reloading) (hp : s'.pending = s.pending) (hbe : s'.before = s.before)
     (hs : s'.stopping = false → s.stopping = false) : Inv cfg skip s' := by
   refine ⟨hc, ?_, ?_⟩
   · intro p hp'
@@ -519,7 +570,7 @@ theorem Inv.grow {skip : Option Nat} (h : Inv cfg none s) (hc : Core cfg [] s')
       simp only [hmm] at h ⊢
       obtain ⟨a, b, c, d, e, f, k⟩ := h
       have hn := f (by simp)
-      refine ⟨a.grow g hr hl hp hs, b.grow g ?_ hr hq, c, d, by rw [hq]; exact e, ?_, ?_⟩
+      refine ⟨a.grow g hr hl hp hbe hs, b.grow g ?_ hr hq, c, d, by rw [hq]; exact e, ?_, ?_⟩
       · intro v hv hP
         have := hst v hP (b.new v hv)
         have := b.listening v hv
@@ -533,15 +584,15 @@ end Harmless
 theorem Inv.stopAll {code : Nat} (h : Inv cfg none s) : Inv cfg none (s.stopAll code) := by
   obtain ⟨a, b, c, d, g⟩ := stopAll_spec (code := code) h.core
   exact h.grow (P := fun _ => True) a (g.mono (by grind [Stops, Ends, Harmless]))
-    (fun _ _ _ => Or.inl d) b.main b.replacing b.ready b.reloading b.pending (by simp [c])
+    (fun _ _ _ => Or.inl d) b.main b.replacing b.ready b.reloading b.pending b.before (by simp [c])
 
 theorem Inv.emit {o : Obs} (h : Inv cfg none s) (hn : Core.Neutral o)
     (ha : Allowed cfg o s.log) (hh : Harmless (fun _ => False) o) : Inv cfg none (s.emit o) :=
-  h.grow (h.core.emit hn ha) (Grow.refl.cons hh) (by simp) rfl rfl rfl rfl rfl id
+  h.grow (h.core.emit hn ha) (Grow.refl.cons hh) (by simp) rfl rfl rfl rfl rfl rfl id
 
 theorem Inv.arm {p : Purpose} (h : Inv cfg none s) (hc : Core cfg [] (s.arm p)) :
     Inv cfg none (s.arm p) :=
-  h.grow (P := fun _ => False) hc (Grow.refl.cons trivial) (by simp) rfl rfl rfl rfl rfl id
+  h.grow (P := fun _ => False) hc (Grow.refl.cons trivial) (by simp) rfl rfl rfl rfl rfl rfl id
 
 /-! ## The loop of `#replaceOne` -/
 
@@ -568,7 +619,7 @@ theorem Inv.replaceOne {generation : Nat} (h : Inv cfg none s) (hs : ∃ w, .ser
       have ho : .startFailed ∉ s.log := fun hx => hs.elim fun v => h.core.failed hx v
       obtain ⟨a, k, g, n, m, _⟩ := fork_some h.core ho hf
       have hi : Inv cfg none s' := h.grow a (g.mono fun _ => Forks.harmless) (by simp) k.main
-        k.replacing k.ready k.reloading k.pending (by simp [k.stopping])
+        k.replacing k.ready k.reloading k.pending k.before (by simp [k.stopping])
       have hm := h.main
       refine ⟨a.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl, ?_, ?_⟩
       · intro p hp
@@ -588,7 +639,7 @@ theorem Inv.replaceOne {generation : Nat} (h : Inv cfg none s) (hs : ∃ w, .ser
           obtain ⟨a1, b1, c1, d1, e1, f1, k1⟩ := hm'
           have hb := hm.2.1.new
           have hc := hm.2.2.2.2.2.1 (by simp)
-          refine ⟨⟨a1.1, a1.2, a1.3, a1.4, a1.5, a1.6⟩, ⟨b1.1, b1.2, b1.3, ?_, b1.5⟩, c1, d1, ?_, f1, k1⟩
+          refine ⟨⟨a1.1, a1.2, a1.3, a1.4, a1.5, a1.6, fun h => (a1.7 h).congr rfl rfl⟩, ⟨b1.1, b1.2, b1.3, ?_, b1.5⟩, c1, d1, ?_, f1, k1⟩
           · intro v hv p hp
             have := (hb v hv).forked
             have := b1.other v hv p
@@ -601,7 +652,7 @@ theorem Inv.replaceOne {generation : Nat} (h : Inv cfg none s) (hs : ∃ w, .ser
       obtain ⟨a, k, g⟩ := fork_none h.core hf
       obtain ⟨v, hv⟩ := hs
       exact (h.grow a (g.mono fun _ => Forks.harmless) (by simp) k.main k.replacing k.ready
-        k.reloading k.pending (by simp [k.stopping])).replaceFailed ⟨v, g.mem hv⟩
+        k.reloading k.pending k.before (by simp [k.stopping])).replaceFailed ⟨v, g.mem hv⟩
   · exact h
 
 /-- What `#retire` adds to the log. -/
@@ -662,7 +713,9 @@ theorem Inv.retire {w : Nat} (h : Inv cfg none s) (hn : New s.log w) (ha : w ∈
       obtain ⟨hb, hc⟩ := hm _ _ hmm
       have hs := hn.serve
       refine ⟨?_, ⟨b.1, ?_, ?_, ?_, ?_⟩, c, d, ?_, ?_, ?_⟩
-      · cases a
+      · have hbe : s.ready = true → Before (s.retire w) := fun h' =>
+          (a.before h').grow g (by simp [Retires]) (by simp [Retires]) k.before
+        cases a
         cases k
         constructor <;> grind [Retires]
       · exact fun v hv => (b.new v hv).retires g (by grind)
@@ -693,7 +746,7 @@ theorem Inv.replacerSettled {skip : Option Nat} {w generation : Nat} {ok : Bool}
       | starting batch current =>
         simp only [hmm] at hmain ⊢
         obtain ⟨a, b, c, d, e, f, k⟩ := hmain
-        refine ⟨⟨a.1, a.2, a.3, a.4, a.5, a.6⟩, ⟨b.1, b.2, b.3, ?_, b.5⟩, c, d, ?_, ?_, k⟩
+        refine ⟨⟨a.1, a.2, a.3, a.4, a.5, a.6, fun h => (a.7 h).congr rfl rfl⟩, ⟨b.1, b.2, b.3, ?_, b.5⟩, c, d, ?_, ?_, k⟩
         · intro v hv q hq
           exact b.other v hv q (by grind)
         · intro q hq
@@ -731,9 +784,15 @@ theorem Inv.replacerSettled {skip : Option Nat} {w generation : Nat} {ok : Bool}
           have he := hmain.2.2.2.2.1 p hp
           have ho := fun v hv => hmain.2.1.other v hv p hp
           refine ⟨?_, ⟨b.1, ?_, ?_, b.4, ?_⟩, c, d, e, ?_, ?_⟩
-          · have hr' := fun (h : _ ∈ _) => hr (mem_of_mem_round h)
+          · have hr' := fun (h : _ ∈ _) => hr (mem_of_mem_round (m := .roundStart) h)
+            have hbe : s.ready = true → Before ({ s with
+                replacing := s.replacing.filter (·.1 ≠ p.1), active := s.active ++ [p.1] }.emit
+                  (.serve p.1)) := fun h' =>
+              (a.before h').grow (K := (· = .serve p.1)) (Grow.refl.cons rfl) (by simp)
+                (by simp [hnew.serve]) rfl
             cases a
-            constructor <;> simp only [mem_round_cons] at * <;> grind
+            refine ⟨?_, ?_, ?_, ?_, ?_, ?_,
+              fun h' => (hbe h').congr rfl rfl⟩ <;> simp only [mem_round_cons] at * <;> grind
           · intro v hv
             have := ho v hv
             have hn := b.new v hv
@@ -782,10 +841,10 @@ theorem MainOk.idle {skip : Option Nat} (hm : s.main = .idle) (hl : s.reloading 
   rw [hm]
   exact ⟨hl, h⟩
 
-theorem Inv.finishReload {ok : Bool} (hc : Core cfg [] s) (hw : Waits none s)
+theorem Inv.finishReload {ok r : Bool} (hc : Core cfg [] s) (hw : Waits none s)
     (hm : s.main = .idle)
-    (ho : .startFailed ∉ s.log) (ha : s.stopping = false → Allowed cfg (.onReload ok) s.log) :
-    Inv cfg none (s.finishReload ok) := by
+    (ho : .startFailed ∉ s.log) (ha : s.stopping = false → Allowed cfg (.onReload ok r) s.log) :
+    Inv cfg none (s.finishReload ok r) := by
   have hc' : Core cfg [] { s with reloading := false } :=
     hc.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   unfold State.finishReload
@@ -796,13 +855,16 @@ theorem Inv.finishReload {ok : Bool} (hc : Core cfg [] s) (hw : Waits none s)
     exact hw.harmless (P := fun _ => False) (Grow.refl.cons trivial) rfl (by simp)
 
 theorem Inv.beginRound (hc : Core cfg [] s) (hw : Waits none s) (hm : s.main = .idle)
-    (hr : s.ready = true) (ho : .startFailed ∉ s.log) : Inv cfg none (s.beginRound cfg) := by
+    (hr : s.ready = true) (ho : .startFailed ∉ s.log) (hbe : Before s) :
+    Inv cfg none (s.beginRound cfg) := by
   have hc' : Core cfg [] ({ s with pending := false, reloading := true }.emit .roundStart) :=
     Core.emit (hc.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl) trivial trivial
   have hw' : Waits none ({ s with pending := false, reloading := true }.emit .roundStart) := by
     refine hw.of rfl (fun o ho => by simp [State.emit, ho]) fun p _ hn => ?_
     cases hn
     constructor <;> simp only [State.emit, Signaled] at * <;> grind
+  have hbe' : Before ({ s with pending := false, reloading := true }.emit .roundStart) :=
+    hbe.grow (K := (· = .roundStart)) (Grow.refl.cons rfl) (by simp) (by simp) rfl
   unfold State.beginRound
   split
   · rename_i s' w hf
@@ -810,11 +872,12 @@ theorem Inv.beginRound (hc : Core cfg [] s) (hw : Waits none s) (hm : s.main = .
     have hw2 := hw'.harmless (g.mono fun _ => Forks.harmless) k.replacing (by simp)
     have h1 := fun o => g.mem (o := o)
     have h2 := fun o => g.mem_or (o := o)
-    have h4 := fun o => g.mem_round_or (by simp [Forks]) (o := o)
-    simp only [State.emit, round, ite_true] at h1 h2 h4 n
+    have h4 := fun o => g.mem_round_or (m := .roundStart) (by simp [Forks]) (o := o)
+    simp only [State.emit, since, ite_true] at h1 h2 h4 n
     refine ⟨a.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl, hw2, ?_⟩
     simp only [MainOk]
-    refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ⟨by simp, by simp, by simp, by simp, by simp⟩, cfg.pos, by simp,
+    refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, fun _ => (hbe'.grow g (by simp [Forks]) (by simp [Forks])
+      k.before).congr rfl rfl⟩, ⟨by simp, by simp, by simp, by simp, by simp⟩, cfg.pos, by simp,
       ?_, fun _ => m, fun _ => r⟩
     · rw [k.reloading, k.ready]; simp [State.emit, hr]
     · rw [k.ready]; simp [State.emit, hr]
@@ -836,10 +899,11 @@ theorem Inv.beginRound (hc : Core cfg [] s) (hw : Waits none s) (hm : s.main = .
     obtain ⟨a, k, g⟩ := fork_none hc' hf
     have hw2 := hw'.harmless (g.mono fun _ => Forks.harmless) k.replacing (by simp)
     have h1 := fun o => g.mem (o := o)
-    have h4 := fun o => g.mem_round_or (by simp [Forks]) (o := o)
-    simp only [State.emit, round, ite_true] at h1 h4
+    have h4 := fun o => g.mem_round_or (m := .roundStart) (by simp [Forks]) (o := o)
+    have hb2 := hbe'.grow g (by simp [Forks]) (by simp [Forks]) k.before
+    simp only [State.emit, since, ite_true] at h1 h4
     refine Inv.finishReload (a.emit trivial ?_) ?_ ?_ ?_ ?_
-    · refine ⟨h1 _ (by simp), fun w hw => ?_⟩
+    · refine ⟨h1 _ (by simp), fun w hw => ?_, hb2.started, hb2.replaced a⟩
       have := h4 _ hw
       simp [Forks] at this
     · exact hw2.harmless (P := fun _ => False) (Grow.refl.cons trivial) rfl (by simp)
@@ -854,13 +918,31 @@ theorem Inv.beginRound (hc : Core cfg [] s) (hw : Waits none s) (hm : s.main = .
       simp only [State.emit]
       grind
 
-theorem Inv.nextRound {ok : Bool} (hc : Core cfg [] s) (hw : Waits none s) (hm : s.main = .idle)
-    (hr : s.ready = true) (ho : .startFailed ∉ s.log)
-    (ha : s.stopping = false → s.pending = false → Allowed cfg (.onReload ok) s.log) :
-    Inv cfg none (s.nextRound cfg ok) := by
+/-- The start of a reload: `before` is what is in service. -/
+theorem Inv.beginReload (hc : Core cfg [] s) (hw : Waits none s) (hm : s.main = .idle)
+    (hr : s.ready = true) (ho : .startFailed ∉ s.log) : Inv cfg none (s.beginReload cfg) := by
+  have hc' : Core cfg [] ({ s with before := s.active }.emit .reloadStart) :=
+    Core.emit (hc.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl) trivial trivial
+  refine Inv.beginRound hc' (hw.of rfl (fun o ho => by simp [State.emit, ho]) fun p _ hn => ?_) hm hr (by simpa [State.emit] using ho) ?_
+  · cases hn
+    constructor <;> simp only [State.emit, Signaled] at * <;> grind
+  · have ha := hc.active
+    constructor
+    · simp [State.emit]
+    · intro w hw
+      have := (ha w).mpr (Or.inl hw)
+      simp [State.emit, since, this.1]
+    · intro w hw
+      have := (ha w).mp (by simp only [State.emit, InService, Dead] at *; grind)
+      exact Or.inr (this.resolve_right (by simp))
+
+theorem Inv.nextRound {ok r : Bool} (hc : Core cfg [] s) (hw : Waits none s) (hm : s.main = .idle)
+    (hr : s.ready = true) (ho : .startFailed ∉ s.log) (hbe : Before s)
+    (ha : s.stopping = false → s.pending = false → Allowed cfg (.onReload ok r) s.log) :
+    Inv cfg none (s.nextRound cfg ok r) := by
   unfold State.nextRound
   split
-  · exact Inv.beginRound hc hw hm hr ho
+  · exact Inv.beginRound hc hw hm hr ho hbe
   · exact Inv.finishReload hc hw hm ho (by grind)
 
 theorem Kept.trans {a b c : State} (h : Kept a b) (h' : Kept b c) : Kept a c := by
@@ -893,6 +975,8 @@ theorem Phase.retires {s' : State} {ws : List Nat} (h : Phase s) (k : Kept s s')
   have h2 := fun o => g.mem_or (o := o)
   have h3 := fun o => g.mem_round not_retires_roundStart (o := o)
   have h4 := fun o => g.mem_round_or not_retires_roundStart (o := o)
+  have h5 : s.ready = true → Before s' := fun h' =>
+    (h.before h').grow g (by simp [Retires]) (by simp [Retires]) k.before
   cases h
   cases k
   constructor <;> grind [Retires]
@@ -939,7 +1023,9 @@ theorem Inv.startAllFailed {batch : List Nat} (hc : Core cfg [] s) (hw : Waits n
   have hm' : s'.main = .idle := k.main.trans hm
   split
   · rename_i hr
-    refine Inv.nextRound (a.emit trivial ⟨hp'.started hr, hp'.quiet hr⟩) ?_ hm' hr ?_ ?_
+    have hbe := hp'.before hr
+    refine Inv.nextRound (a.emit trivial ⟨hp'.started hr, hp'.quiet hr, hbe.started, hbe.replaced a⟩)
+      ?_ hm' hr ?_ (hbe.grow (K := (· = .roundFailed s'.replaced)) (Grow.refl.cons rfl) (by simp) (by simp) rfl) ?_
     · exact hw'.harmless (P := fun _ => False) (Grow.refl.cons trivial) rfl (by simp)
     · simpa [State.emit] using hp'.failed
     · intro hs _
@@ -958,15 +1044,16 @@ theorem mem_serveAll {ws : List Nat} {l : List Obs} {o : Obs} :
     o ∈ (ws.map Obs.serve).reverse ++ l ↔ (∃ w ∈ ws, o = .serve w) ∨ o ∈ l := by
   grind
 
-theorem logOk_serveAll {ws : List Nat} {l : List Obs} (h : LogOk cfg l)
-    (hw : ∀ w ∈ ws, .forked w ∈ l ∧ .ev (.listening w) ∈ l ∧ ¬ Dead l w ∧ .retire w ∉ l ∧
+theorem logOk_serveAll {ws : List Nat} {l : List Obs} (h : LogOk cfg l) (hn : ws.Nodup)
+    (hw : ∀ w ∈ ws, .serve w ∉ l ∧ .forked w ∈ l ∧ .ev (.listening w) ∈ l ∧ ¬ Dead l w ∧ .retire w ∉ l ∧
       (Signaled l w → .stopping ∈ l)) :
     LogOk cfg ((ws.map Obs.serve).reverse ++ l) := by
   induction ws generalizing l with
   | nil => exact h
   | cons w ws ih =>
     simp only [List.map_cons, List.reverse_cons, List.append_assoc, List.singleton_append]
-    refine ih ⟨hw w (by simp), h⟩ fun v hv => ?_
+    simp only [List.nodup_cons] at hn
+    refine ih ⟨hw w (by simp), h⟩ hn.2 fun v hv => ?_
     have := hw v (by simp [hv])
     simp only [Dead, Signaled] at *
     grind
@@ -983,7 +1070,7 @@ theorem Core.putInService {batch : List Nat} (h : Core cfg [] s) (hb : Batch s b
   have hg := fun w hw => (hb.new w hw).signal
   have hl := hb.listening
   have hn := hb.nodup
-  have hok := logOk_serveAll h.ok fun w hw => ⟨hf w hw, hl w hw,
+  have hok := logOk_serveAll h.ok hn fun w hw => ⟨(hb.new w hw).serve, hf w hw, hl w hw,
     ((h.alive w).mp (ha w hw)).2, hr w hw, hg w hw⟩
   clear hb
   cases h
@@ -1031,8 +1118,8 @@ theorem Inv.startAllDone {batch : List Nat} (hc : Core cfg [] s) (hw : Waits non
   have g1 := serveAll_grow (s := s) (ws := batch)
   have hm1 := fun o => g1.mem (o := o)
   have hm2 := fun o => g1.mem_or (o := o)
-  have hm3 := fun o => g1.mem_round (by simp) (o := o)
-  have hm4 := fun o => g1.mem_round_or (by simp) (o := o)
+  have hm3 := fun o => g1.mem_round (m := .roundStart) (by simp) (o := o)
+  have hm4 := fun o => g1.mem_round_or (m := .roundStart) (by simp) (o := o)
   have hw1 : Waits none (s.putInService batch) := by
     refine hw.of rfl hm1 fun p hp hn => ?_
     have := hb.other p.1
@@ -1060,9 +1147,16 @@ theorem Inv.startAllDone {batch : List Nat} (hc : Core cfg [] s) (hw : Waits non
       generation := s.generation + 1 }.retireAll s.active) k.replacing (fun _ => g.mem)
       (fun p hp hn => hn.retires g fun hv =>
         hn.serve (hm1 _ ((hc.active p.1).mpr (Or.inl hv)).1))
+    have hbe1 : Before { s.putInService batch with generation := s.generation + 1 } :=
+      (hp.before hr).grow g1 (by simp) (by
+        rintro w ⟨v, hv, hx⟩
+        cases hx
+        exact (hb.new w hv).serve) rfl
+    have hbe2 := hbe1.grow g (by simp [Retires]) (by simp [Retires]) k.before
     refine Inv.nextRound (a.emit trivial trivial)
       (hw2.harmless (P := fun _ => False) (Grow.refl.cons trivial) rfl (by simp))
-      (k.main.trans hm) (k.ready.trans hr) ?_ ?_
+      (k.main.trans hm) (k.ready.trans hr) ?_
+      (hbe2.grow (K := (· = .roundOk)) (Grow.refl.cons rfl) (by simp) (by simp) rfl) ?_
     · have := fun hx => g.mem_or (o := .startFailed) hx
       have := fun hx => hm2 .startFailed hx
       have := hp.failed
@@ -1117,7 +1211,7 @@ theorem Inv.startAllDone {batch : List Nat} (hc : Core cfg [] s) (hw : Waits non
         simp only [State.emit]
         grind
       split
-      · exact Inv.beginRound h2 hw2 hm rfl ho
+      · exact Inv.beginReload h2 hw2 hm rfl ho
       · exact ⟨h2, hw2, .idle hm hl fun _ => ho⟩
 
 theorem Inv.mainSettled {skip : Option Nat} {batch : List Nat} {w : Nat} {ok : Bool}
@@ -1136,7 +1230,7 @@ theorem Inv.mainSettled {skip : Option Nat} {batch : List Nat} {w : Nat} {ok : B
     grind
   have hc : Core cfg [] { s with main := .idle } :=
     h.core.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  have hp : Phase { s with main := .idle } := ⟨a.1, a.2, a.3, a.4, a.5, a.6⟩
+  have hp : Phase { s with main := .idle } := ⟨a.1, a.2, a.3, a.4, a.5, a.6, fun h => (a.7 h).congr rfl rfl⟩
   unfold State.mainSettled
   dsimp only
   split
@@ -1154,9 +1248,9 @@ theorem Inv.mainSettled {skip : Option Nat} {batch : List Nat} {w : Nat} {ok : B
         have g := g.mono fun _ => Forks.harmless
         refine ⟨a'.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,
           hw.harmless g k.replacing (by simp), ?_⟩
-        have hp' := hp.grow g k.ready k.reloading k.pending (by simp [k.stopping])
+        have hp' := hp.grow g k.ready k.reloading k.pending k.before (by simp [k.stopping])
         have hb' := hb.grow g (by simp) k.ready k.replacing
-        refine ⟨⟨hp'.1, hp'.2, hp'.3, hp'.4, hp'.5, hp'.6⟩, ⟨hb'.1, hb'.2, hb'.3, hb'.4, hb'.5⟩, hlt, ?_, ?_,
+        refine ⟨⟨hp'.1, hp'.2, hp'.3, hp'.4, hp'.5, hp'.6, fun h => (hp'.7 h).congr rfl rfl⟩, ⟨hb'.1, hb'.2, hb'.3, hb'.4, hb'.5⟩, hlt, ?_, ?_,
           fun _ => m', fun _ => r⟩
         · exact fun hv => n (hb.new _ hv).forked
         · intro p hp' hpw
@@ -1166,7 +1260,7 @@ theorem Inv.mainSettled {skip : Option Nat} {batch : List Nat} {w : Nat} {ok : B
         obtain ⟨a', k, g⟩ := fork_none hc hf
         have g := g.mono fun _ => Forks.harmless
         exact Inv.startAllFailed a' (hw.harmless g k.replacing (by simp)) k.main
-          (hp.grow g k.ready k.reloading k.pending (by simp [k.stopping]))
+          (hp.grow g k.ready k.reloading k.pending k.before (by simp [k.stopping]))
           (hb.grow g (by simp) k.ready k.replacing)
     · rename_i hlt
       split
@@ -1292,13 +1386,13 @@ theorem Core.fired {t : Nat} {p : Purpose} (h : Core cfg [] s) (hp : (t, p) ∈ 
 theorem Inv.finishWhenEmpty (h : Inv cfg none s) : Inv cfg none s.finishWhenEmpty := by
   obtain ⟨a, k, t, g⟩ := finishWhenEmpty_spec h.core
   exact h.grow (P := fun _ => False) a (g.mono (by grind [Ends, Harmless])) (by simp) k.main
-    k.replacing k.ready k.reloading k.pending (by simp [t])
+    k.replacing k.ready k.reloading k.pending k.before (by simp [t])
 
 theorem Inv.exited {w : Nat} {early : Bool} (h : Inv cfg none s) (hw : w ∈ s.alive) :
     Inv cfg none ((s.emit (.ev (.exit w early))).exited cfg w early) := by
   have h0 : Inv cfg none ((s.emit (.ev (.exit w early))).remove w) :=
     h.grow (P := fun _ => False) (h.core.remove hw) (Grow.refl.cons trivial) (by simp) rfl rfl rfl
-      rfl rfl id
+      rfl rfl rfl id
   have h1 := h0.finishWhenEmpty
   obtain ⟨_, _, _, g⟩ := finishWhenEmpty_spec h0.core
   unfold State.exited
@@ -1320,7 +1414,7 @@ theorem Inv.unborn {w : Nat} (h : Inv cfg none s) (hw : w ∈ s.alive) (hl : w �
     Inv cfg none ((s.emit (.ev (.spawnError w))).handle cfg (.spawnError w)) := by
   have h1 : Inv cfg none ((s.emit (.ev (.spawnError w))).removeUnborn w) :=
     h.grow (P := fun _ => False) (h.core.removeUnborn hw hl) (Grow.refl.cons trivial) (by simp) rfl
-      rfl rfl rfl rfl id
+      rfl rfl rfl rfl rfl id
   exact h1.finishWhenEmpty.settle (by simp) (by simp)
 
 theorem Inv.fire {t : Nat} {p : Purpose} (h : Inv cfg none s) (hp : (t, p) ∈ s.timers) :
@@ -1328,7 +1422,7 @@ theorem Inv.fire {t : Nat} {p : Purpose} (h : Inv cfg none s) (hp : (t, p) ∈ s
       ({ s.emit (.ev (.fire t)) with timers := s.timers.filter (·.1 ≠ t) }.fire cfg p) := by
   have h1 : Inv cfg none { s.emit (.ev (.fire t)) with timers := s.timers.filter (·.1 ≠ t) } :=
     h.grow (P := fun _ => False) (h.core.fired hp) (Grow.refl.cons trivial) (by simp) rfl rfl rfl
-      rfl rfl id
+      rfl rfl rfl id
   have ha := h.core.timers t p hp
   have hc := h1.core
   cases p with
@@ -1338,7 +1432,7 @@ theorem Inv.fire {t : Nat} {p : Purpose} (h : Inv cfg none s) (hp : (t, p) ∈ s
     have h2 : Inv cfg (some w) ({ s.emit (.ev (.fire t)) with
         timers := s.timers.filter (·.1 ≠ t) }.emit (.sigkill w)) := by
       refine h1.grow (P := (· = w)) (hc.sigkill (by simp [State.emit, hf]) ?_ ?_)
-        (Grow.refl.cons rfl) ?_ rfl rfl rfl rfl rfl id
+        (Grow.refl.cons rfl) ?_ rfl rfl rfl rfl rfl rfl id
       · exact ⟨t, s.log, rfl, Or.inr ⟨ha, by simp [State.emit, hl], by simp [State.emit, hserve]⟩⟩
       · simp [State.emit, hserve]
       · rintro v rfl _
@@ -1352,7 +1446,7 @@ theorem Inv.fire {t : Nat} {p : Purpose} (h : Inv cfg none s) (hp : (t, p) ∈ s
     refine h1.grow (P := (· = w)) (hc.terminate (by simp [State.emit, (h.core.retired w hr).1])
       (Or.inr ⟨t, s.log, rfl, ha⟩) ?_)
       (terminate_grow.mono (by grind [Signals, Harmless])) ?_ k.main k.replacing k.ready
-      k.reloading k.pending (fun hx => ht.symm.trans hx)
+      k.reloading k.pending k.before (fun hx => ht.symm.trans hx)
     · simp [State.emit, hr]
     · rintro v rfl hn
       exact (hn.retire (by simp [State.emit, hr])).elim
@@ -1362,7 +1456,7 @@ theorem Inv.fire {t : Nat} {p : Purpose} (h : Inv cfg none s) (hp : (t, p) ∈ s
         timers := s.timers.filter (·.1 ≠ t) } : State).log w := Or.inl (by simp [State.emit, hs])
     refine h1.grow (P := (· = w))
       (hc.sigkill (hc.signaled w hs1) ⟨t, s.log, rfl, Or.inl ha⟩ fun a b => hc.signal w a b hs1)
-      (Grow.refl.cons rfl) ?_ rfl rfl rfl rfl rfl id
+      (Grow.refl.cons rfl) ?_ rfl rfl rfl rfl rfl rfl id
     rintro v rfl hn
     exact Or.inl (List.mem_cons_of_mem _ (hn.signal hs1))
   | channel w =>
@@ -1370,7 +1464,7 @@ theorem Inv.fire {t : Nat} {p : Purpose} (h : Inv cfg none s) (hp : (t, p) ∈ s
       (s := { s.emit (.ev (.fire t)) with timers := s.timers.filter (·.1 ≠ t) })
     exact h1.grow (P := fun _ => False) (hc.leave ⟨t, s.log, rfl, ha⟩)
       (leave_grow.mono (by grind [Harmless])) (by simp) k.main k.replacing k.ready k.reloading
-      k.pending (fun hx => k.stopping.symm.trans hx)
+      k.pending k.before (fun hx => k.stopping.symm.trans hx)
   | retry g =>
     obtain ⟨v, hv⟩ := h.core.retryTimer t g ha
     exact h1.replaceOne ⟨v, by simp [State.emit, hv]⟩
@@ -1397,7 +1491,7 @@ theorem Inv.reload (h : Inv cfg none s) :
       · rename_i hs hr
         refine ⟨hc.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl, hw, .idle hm hmain.1 ho⟩
       · rename_i hr
-        refine Inv.beginRound (hc.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl) hw hm ?_ (ho ?_)
+        refine Inv.beginReload (hc.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl) hw hm ?_ (ho ?_)
         all_goals
           simp only [State.emit] at hr ⊢
           grind
@@ -1419,8 +1513,12 @@ theorem Inv.reload (h : Inv cfg none s) :
       unfold MainOk
       simp only [State.emit, hm]
       refine ⟨?_, ⟨b.1, hb, ?_, b.4, ?_⟩, c, d, e, fun _ => hcur, ?_⟩
-      · cases a
-        constructor <;> simp only [mem_round_cons] at * <;> grind
+      · have hbe : s.ready = true → Before { s.emit (.ev .request) with pending := pending } :=
+          fun h' => (a.before h').grow (K := (· = .ev .request)) (Grow.refl.cons rfl) (by simp)
+            (by simp) rfl
+        cases a
+        refine ⟨?_, ?_, ?_, ?_, ?_, ?_,
+              fun h' => (hbe h').congr rfl rfl⟩ <;> simp only [mem_round_cons] at * <;> grind
       · have := b.listening
         grind
       · have := b.round
@@ -1451,7 +1549,7 @@ theorem Inv.step {e : Event} (h : Inv cfg none s) : Inv cfg none (s.step cfg e) 
       have hw : w ∈ s.alive := by simpa [State.isPossible] using hp
       have h1 : Inv cfg none ((s.emit (.ev (.listening w))).hears w) :=
         h.grow (P := fun _ => False) (h.core.hears hw) (Grow.refl.cons trivial) (by simp) rfl rfl
-          rfl rfl rfl id
+          rfl rfl rfl rfl id
       exact h1.settle (by simp) fun _ => ⟨by simp [State.emit, State.hears], hw⟩
     | exit w early => exact h.exited (by simpa [State.isPossible] using hp)
     | spawnError w =>
@@ -1461,7 +1559,7 @@ theorem Inv.step {e : Event} (h : Inv cfg none s) : Inv cfg none (s.step cfg e) 
       exact (h.emit (o := .ev (.childError w)) trivial trivial trivial).emit trivial trivial trivial
     | disconnected w =>
       exact h.grow (P := fun _ => False) h.core.disconnected (Grow.refl.cons trivial) (by simp) rfl
-        rfl rfl rfl rfl id
+        rfl rfl rfl rfl rfl id
     | fire t =>
       simp only [State.handle]
       split
@@ -1487,16 +1585,16 @@ theorem Inv.init : Inv cfg none (State.init cfg) := by
   · rename_i s' w hf
     obtain ⟨a, k, g, n, m, r⟩ := fork_some .empty (by simp) hf
     have g := g.mono fun _ => Forks.harmless
-    have hp' := hp.grow g k.ready k.reloading k.pending (by simp [k.stopping])
+    have hp' := hp.grow g k.ready k.reloading k.pending k.before (by simp [k.stopping])
     refine ⟨a.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl, hw.harmless g k.replacing (by simp), ?_⟩
-    refine ⟨⟨hp'.1, hp'.2, hp'.3, hp'.4, hp'.5, hp'.6⟩, ⟨by simp, by simp, by simp, by simp, by simp⟩, cfg.pos,
+    refine ⟨⟨hp'.1, hp'.2, hp'.3, hp'.4, hp'.5, hp'.6, fun h => (hp'.7 h).congr rfl rfl⟩, ⟨by simp, by simp, by simp, by simp, by simp⟩, cfg.pos,
       by simp, ?_, fun _ => m, fun _ => r⟩
     simp [k.replacing]
   · rename_i s' hf
     obtain ⟨a, k, g⟩ := fork_none .empty hf
     have g := g.mono fun _ => Forks.harmless
     exact Inv.startAllFailed a (hw.harmless g k.replacing (by simp)) k.main
-      (hp.grow g k.ready k.reloading k.pending (by simp [k.stopping]))
+      (hp.grow g k.ready k.reloading k.pending k.before (by simp [k.stopping]))
       (hb.grow g (by simp) k.ready k.replacing)
 
 /-- The invariant holds after every sequence of events. -/

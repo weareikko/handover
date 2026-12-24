@@ -69,7 +69,7 @@ Signals to the `handover` process: `SIGHUP` reloads, `SIGTERM` and `SIGINT` stop
 
 `start` ends with `0` after a stop signal, `1` when the app cannot start, and `2` for wrong options.
 
-`handover` writes the PID file only when all the processes listen, and are healthy with `--health`: the file shows that the app is ready. The result of the last reload is in `<pidfile>.status`: `{"ok":true}` or `{"ok":false,"error":"…"}`.
+`handover` writes the PID file only when all the processes listen, and are healthy with `--health`: the file shows that the app is ready. The result of the last reload is in `<pidfile>.status`: `{"ok":true}` or `{"ok":false,"error":"…"}`. With `"replaced":true` after a failure, a version that started during this reload is in service, not only the previous one.
 
 ## Set up a project
 
@@ -234,21 +234,22 @@ Use one process, or about one for each CPU when the app is limited by CPU. More 
 
 Read the logs of the service first: `handover` writes lines that start with `[handover]` on the standard error, next to the output of the app. Then read `<pidfile>.status`.
 
-| Symptom                                              | Cause and solution                                                                                                            |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `No app runs with the PID file …`                    | The app does not run, is not ready, or runs with another `--pidfile`. Check the service and the absolute path                 |
-| `the Node.js binary cannot run`                      | The path of `--node` does not exist in the new release, or is not executable. It starts from `--cwd`                          |
-| `EACCES` or `kill EPERM`                             | Another user runs the app. Run the reload as that user                                                                        |
-| `The new version did not start: the process exited…` | The new code fails at its start. Read its error in the logs, or run it by hand on another port. The old version is in service |
-| `no good answer on /healthz after 20 s (…)`          | The parentheses give the last answer of the new version. `no HTTP server`: it opened no port, or not the one of `--health`    |
-| `Another activation of … runs`                       | Two deploys at the same time. Wait for the first one, then deploy again if necessary                                          |
-| `it does not listen after 20 s`                      | The app does not listen, or starts slowly. Correct it, or increase `--start-timeout` and `--timeout`                          |
-| `No result after 60 s`                               | The reload still runs. Read the logs before you deploy again, and increase `--timeout`                                        |
-| `runs with the same PID file: wait until it stops`   | Two services for the same app. Normal for a moment when a service is replaced. Else, delete one of them                       |
-| `EADDRINUSE` at the start                            | Another process has the port: an old PM2, a second service. Stop it                                                           |
-| `node: .env: not found`                              | The `--dotenv` file is missing in the new release. Link it before the reload                                                  |
-| The reload succeeds, but the old code answers        | `--cwd` is a release and not the `current` link, or the link did not change                                                   |
-| An environment value does not change                 | It exists in the environment of the service, which has priority over `--dotenv`                                               |
-| `502` during a deploy                                | The script restarts the service, Nginx keeps connections to the app, or a request lasts longer than `--drain-timeout`         |
-| `502` after a crash of a process                     | With one process, nothing answers until the new one listens. Use two processes                                                |
-| The service starts again and again                   | The version behind `current` cannot start. Point the link to a release that works                                             |
+| Symptom                                                   | Cause and solution                                                                                                            |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `No app runs with the PID file …`                         | The app does not run, is not ready, or runs with another `--pidfile`. Check the service and the absolute path                 |
+| `the Node.js binary cannot run`                           | The path of `--node` does not exist in the new release, or is not executable. It starts from `--cwd`                          |
+| `EACCES` or `kill EPERM`                                  | Another user runs the app. Run the reload as that user                                                                        |
+| `The new version did not start: the process exited…`      | The new code fails at its start. Read its error in the logs, or run it by hand on another port. The old version is in service |
+| `A version that started during this reload is in service` | Several reloads ran together: a first one succeeded, the last one failed. Read the logs, then reload again                    |
+| `no good answer on /healthz after 20 s (…)`               | The parentheses give the last answer of the new version. `no HTTP server`: it opened no port, or not the one of `--health`    |
+| `Another activation of … runs`                            | Two deploys at the same time. Wait for the first one, then deploy again if necessary                                          |
+| `it does not listen after 20 s`                           | The app does not listen, or starts slowly. Correct it, or increase `--start-timeout` and `--timeout`                          |
+| `No result after 60 s`                                    | The reload still runs. Read the logs before you deploy again, and increase `--timeout`                                        |
+| `runs with the same PID file: wait until it stops`        | Two services for the same app. Normal for a moment when a service is replaced. Else, delete one of them                       |
+| `EADDRINUSE` at the start                                 | Another process has the port: an old PM2, a second service. Stop it                                                           |
+| `node: .env: not found`                                   | The `--dotenv` file is missing in the new release. Link it before the reload                                                  |
+| The reload succeeds, but the old code answers             | `--cwd` is a release and not the `current` link, or the link did not change                                                   |
+| An environment value does not change                      | It exists in the environment of the service, which has priority over `--dotenv`                                               |
+| `502` during a deploy                                     | The script restarts the service, Nginx keeps connections to the app, or a request lasts longer than `--drain-timeout`         |
+| `502` after a crash of a process                          | With one process, nothing answers until the new one listens. Use two processes                                                |
+| The service starts again and again                        | The version behind `current` cannot start. Point the link to a release that works                                             |

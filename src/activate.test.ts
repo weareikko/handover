@@ -129,6 +129,19 @@ describe('activate', () => {
     expect(link()).toBe(join(directory, 'releases', '1'));
   });
 
+  it('reloads the previous release when a version of the failed reload is in service', async () => {
+    await start();
+    build('1');
+    await run('1');
+    build('2', '{"ok":false,"error":"broken","replaced":true}');
+    const text = await failure(run('2'));
+    expect(text).toContain('The new version did not start: broken');
+    expect(text).toContain(
+      `The previous release is in service: ${join(directory, 'releases', '1')}`,
+    );
+    expect(link()).toBe(join(directory, 'releases', '1'));
+  });
+
   it('reloads the previous release when the reload gives no result', async () => {
     await start();
     build('1');

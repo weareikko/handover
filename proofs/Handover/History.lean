@@ -56,7 +56,7 @@ theorem fork_log : s.log <:+ (s.fork cfg).1.log := by
   · exact List.suffix_rfl
   · split <;> simp [emit, arm, List.suffix_cons_iff]
 
-theorem finishReload_log {ok : Bool} : s.log <:+ (s.finishReload ok).log := by
+theorem finishReload_log {ok r : Bool} : s.log <:+ (s.finishReload ok r).log := by
   unfold finishReload
   dsimp only
   split <;> simp [emit]
@@ -68,9 +68,12 @@ theorem beginRound_log : s.log <:+ (s.beginRound cfg).log := by
   unfold beginRound
   split <;> rename_i heq <;> rw [heq] at h
   · exact h
-  · exact (h.trans (emit_log (o := .roundFailed))).trans finishReload_log
+  · exact (h.trans emit_log).trans finishReload_log
 
-theorem nextRound_log {ok : Bool} : s.log <:+ (s.nextRound cfg ok).log := by
+theorem beginReload_log : s.log <:+ (s.beginReload cfg).log :=
+  (emit_log (s := { s with before := s.active })).trans beginRound_log
+
+theorem nextRound_log {ok r : Bool} : s.log <:+ (s.nextRound cfg ok r).log := by
   unfold nextRound
   split
   · exact beginRound_log
@@ -105,7 +108,7 @@ theorem startAllDone_log {batch : List Nat} : s.log <:+ (s.startAllDone cfg batc
   · split
     · exact List.suffix_rfl
     · split
-      · exact (emit_log (s := { s.putInService batch with ready := true })).trans beginRound_log
+      · exact (emit_log (s := { s.putInService batch with ready := true })).trans beginReload_log
       · exact List.suffix_cons _ _
 
 theorem mainSettled_log {batch : List Nat} {w : Nat} {ok : Bool} :
@@ -170,7 +173,7 @@ theorem step_log {e : Event} : s.log <:+ (s.step cfg e).log := by
       repeat' split
       · exact List.suffix_rfl
       · exact List.suffix_rfl
-      · exact beginRound_log (s := { s with pending := true })
+      · exact beginReload_log (s := { s with pending := true })
     | stop => exact stopAll_log
     | listening w => exact settle_log (s := s.hears w)
     | exit w early =>

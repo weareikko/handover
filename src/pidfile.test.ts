@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { RefusedError, ReloadError } from './errors.js';
 import {
   type Processes,
   processes,
@@ -117,6 +118,21 @@ describe('requestReload', () => {
     await expect(requestReload(pidfile, 2000, system(kill))).rejects.toThrow(
       'The new version did not start: code 1',
     );
+  });
+
+  it('says that the previous version is not alone in service any more', async () => {
+    writeFileSync(pidfile, '123');
+    const kill: Processes['kill'] = (_pid, signal) => {
+      if (signal === 'SIGHUP') writeStatus(pidfile, { ok: false, error: 'code 1', replaced: true });
+    };
+    const error = await requestReload(pidfile, 2000, system(kill)).catch((reason) => reason);
+    expect(error).toBeInstanceOf(ReloadError);
+    // `activate` would then keep the version in service.
+    expect(error).not.toBeInstanceOf(RefusedError);
+    expect(error).toMatchObject({
+      message: 'The new version did not start: code 1',
+      hint: expect.stringContaining('started during this reload is in service'),
+    });
   });
 
   it('fails when no app runs', async () => {

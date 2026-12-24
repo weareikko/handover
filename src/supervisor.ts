@@ -15,6 +15,11 @@ export interface ReloadResult {
   ok: boolean;
   /** Why the new version did not start. */
   error?: string;
+  /**
+   * After a failure: a version that started during this reload is in service, not only the
+   * previous one. An earlier round succeeded, or a process stopped and a new one took its place.
+   */
+  replaced?: boolean;
 }
 
 export interface SupervisorOptions {
@@ -97,11 +102,12 @@ export class Supervisor {
     this.#pending = true;
     if (this.#reloading || !this.#ready) return;
     this.#reloading = true;
+    const before = new Set(this.#active);
     let result: ReloadResult = { ok: false };
     while (this.#pending && !this.#stopping) {
       this.#pending = false;
       // oxlint-disable-next-line no-await-in-loop -- one round at a time
-      result = await this.#replaceAll();
+      result = await this.#replaceAll(before);
     }
     this.#reloading = false;
     if (!this.#stopping) this.#options.onReload?.(result);
@@ -116,7 +122,8 @@ export class Supervisor {
     this.#finishWhenEmpty();
   }
 
-  async #replaceAll(): Promise<ReloadResult> {
+  /** One round. `before`: the processes in service at the start of the reload. */
+  async #replaceAll(before: Set<WorkerLike>): Promise<ReloadResult> {
     try {
       const fresh = await this.#startAll();
       const previous = this.#active;
@@ -127,8 +134,12 @@ export class Supervisor {
       return { ok: true };
     } catch (error) {
       const message = errorMessage(error);
-      this.#options.log(`Reload failed, the previous version stays in service: ${message}`);
-      return { ok: false, error: message };
+      const replaced = [...this.#active].some((worker) => !before.has(worker));
+      const inService = replaced
+        ? 'a version that started during this reload is in service'
+        : 'the previous version stays in service';
+      this.#options.log(`Reload failed, ${inService}: ${message}`);
+      return replaced ? { ok: false, error: message, replaced } : { ok: false, error: message };
     }
   }
 

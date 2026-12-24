@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { errorMessage, RefusedError, ReloadError } from './errors.js';
+import { errorMessage, RefusedError, ReloadError, ReplacedError } from './errors.js';
 import type { ReloadResult } from './supervisor.js';
 
 const POLL_INTERVAL = 100;
@@ -135,6 +135,7 @@ export async function requestReload(
     if (status) {
       const result = JSON.parse(status) as ReloadResult;
       if (result.ok) return;
+      if (result.replaced) throw new ReplacedError(result.error);
       throw new RefusedError(result.error);
     }
     if (!isAlive(pid, system)) throw new ReloadError(`Process ${pid} stopped during the reload.`);

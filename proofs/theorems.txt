@@ -3,6 +3,7 @@ Handover.no_gap
 Handover.disconnect_retires
 Handover.failed_round_keeps_service
 Handover.failure_is_last_round
+Handover.failed_reload_tells_truth
 Handover.sigterm_after_drain
 Handover.sigkill_after_sigterm
 Handover.last_code_wins

@@ -57,6 +57,16 @@ theorem disconnect_retires {w : Nat}
 
 /-! ## b. Safe failure -/
 
+theorem first_split {o : Obs} {l : List Obs} (h : o ∈ l) :
+    ∃ a b, l = a ++ o :: b ∧ o ∉ a := by
+  induction l with
+  | nil => simp at h
+  | cons x l ih =>
+    by_cases hx : x = o
+    · exact ⟨[], l, by simp [hx], by simp⟩
+    · obtain ⟨a, b, rfl, ha⟩ := ih (by grind)
+      exact ⟨x :: a, b, rfl, by grind⟩
+
 theorem sigterm_of_channel {l : List Obs} {w : Nat} (h : LogOk cfg l) {t : Nat}
     (hw : .armed t (.channel w) ∈ l) : .sigterm w ∈ l := by
   obtain ⟨a, b, rfl⟩ := List.append_of_mem hw
@@ -103,16 +113,17 @@ theorem stopping_of_signaled {l : List Obs} {w : Nat} (h : LogOk cfg l) (hs : .s
 happened before the round. `during`: all that happened during the round. A process in service before,
 that did not end by itself, is still in service. It got no `disconnect()` and no signal, except in a full
 stop. -/
-theorem failed_round_keeps_service {during before : List Obs} {w : Nat}
-    (h : (exec cfg events).log = later ++ .roundFailed :: (during ++ .roundStart :: before))
+theorem failed_round_keeps_service {during before : List Obs} {w : Nat} {r : Bool}
+    (h : (exec cfg events).log = later ++ .roundFailed r :: (during ++ .roundStart :: before))
     (hd : .roundStart ∉ during) (hw : InService before w) (ha : ¬ Dead during w) :
     InService (during ++ .roundStart :: before) w ∧
       (.disconnect w ∈ during ∨ Signaled during w →
         .stopping ∈ during ++ .roundStart :: before) := by
-  obtain ⟨⟨_, hq⟩, hl⟩ := allowed h
-  have hround : round (during ++ .roundStart :: before) = during := by
+  obtain ⟨⟨_, hq, _⟩, hl⟩ := allowed h
+  have hround : since .roundStart (during ++ .roundStart :: before) = during := by
     rw [Grow.round_append (by grind)]
-    simp [round]
+    simp [since]
+  unfold round at hq
   rw [hround] at hq
   obtain ⟨h1, h2, h3⟩ := hw
   have hr : .retire w ∉ during ++ .roundStart :: before := by
@@ -130,10 +141,40 @@ theorem failed_round_keeps_service {during before : List Obs} {w : Nat}
 
 /-- A reload that reports a failure ends with a failed round. An earlier round of the same reload
 can have succeeded: see `Examples.failure_after_success`. -/
-theorem failure_is_last_round
-    (h : (exec cfg events).log = later ++ .onReload false :: earlier) :
-    ∃ rest, earlier = .roundFailed :: rest :=
+theorem failure_is_last_round {r : Bool}
+    (h : (exec cfg events).log = later ++ .onReload false r :: earlier) :
+    ∃ rest, earlier = .roundFailed r :: rest :=
   (allowed h).1.2
+
+/-- A reload that fails tells the truth about the service. `before`: all that happened before the
+reload. Without `replaced`, each process in service was already in service before the reload. With
+`replaced`, one of them was not. -/
+theorem failed_reload_tells_truth {r : Bool}
+    (h : (exec cfg events).log = later ++ .onReload false r :: earlier) :
+    ∃ during before, earlier = during ++ .reloadStart :: before ∧ .reloadStart ∉ during ∧
+      (r = false → ∀ w, InService earlier w → InService before w) ∧
+      (r = true → ∃ w, InService earlier w ∧ ¬ InService before w) := by
+  obtain ⟨⟨_, rest, rfl⟩, hl⟩ := allowed h
+  obtain ⟨⟨_, _, hs, hr⟩, hl⟩ := hl
+  obtain ⟨during, before, rfl, hd⟩ := first_split hs
+  have hsince : since .reloadStart (during ++ .reloadStart :: before) = during := by
+    rw [Grow.round_append (by grind)]
+    simp [since]
+  rw [hsince] at hr
+  refine ⟨.roundFailed r :: during, before, rfl, by simp [hd], ?_, ?_⟩
+  · intro hf w hw
+    have hn : .serve w ∉ during := fun hx => by
+      have := hr.mpr ⟨w, by simpa [InService, Dead] using hw, hx⟩
+      simp [hf] at this
+    simp only [InService, Dead] at *
+    grind
+  · intro ht
+    obtain ⟨w, hw, hx⟩ := hr.mp ht
+    refine ⟨w, by simpa [InService, Dead] using hw, fun hb => ?_⟩
+    obtain ⟨a, b, rfl⟩ := List.append_of_mem hx
+    have : .serve w ∉ b ++ .reloadStart :: before :=
+      (logOk_split hl (by simp : _ = a ++ .serve w :: (b ++ .reloadStart :: before))).1.1
+    simp [hb.1] at this
 
 /-! ## c. Order -/
 
@@ -169,14 +210,15 @@ theorem round_prefix (l : List Obs) : ∃ rest, l = round l ++ rest := by
   | nil => exact ⟨[], rfl⟩
   | cons o l ih =>
     obtain ⟨rest, h⟩ := ih
-    unfold round
+    unfold round since
     split
     · exact ⟨o :: l, rfl⟩
     · exact ⟨rest, by rw [List.cons_append, ← h]⟩
 
 /-- When a reload reports a success, a complete set of processes is in service, no other process is in
 service, and each of them was forked after the last reload request. -/
-theorem last_code_wins (h : (exec cfg events).log = later ++ .onReload true :: earlier) :
+theorem last_code_wins {r : Bool}
+    (h : (exec cfg events).log = later ++ .onReload true r :: earlier) :
     ∃ fresh, Complete cfg earlier fresh ∧ (∀ w, InService earlier w → w ∈ fresh) ∧
       ∀ w ∈ fresh, ∃ after before, earlier = after ++ .forked w :: before ∧
         .ev .request ∉ after := by
