@@ -70,6 +70,11 @@ describe('resolveConfig', () => {
     expect(resolveConfig(['a.js', '--health', value], '/app')).toMatchObject({ health: expected });
   });
 
+  it('accepts the longest timer of Node.js', () => {
+    const config = resolveConfig(['a.js', '--drain-timeout', '2147483.647'], '/app');
+    expect(config).toMatchObject({ drainTimeout: 2_147_483_647 });
+  });
+
   it.each([
     [['a.js', '--health', 'healthz']],
     [['a.js', '--health', 'http://127.0.0.1/healthz']],
@@ -90,6 +95,12 @@ describe('resolveConfig', () => {
     [['a.js', '--start-timeout', '']],
     [['a.js', '--drain-timeout=-1']],
     [['a.js', '--stop-timeout', 'Infinity']],
+    // Node.js ends a timer above 2147483647 ms at once.
+    [['a.js', '--start-timeout', '2592000']],
+    [['a.js', '--drain-timeout', '2147483.648']],
+    [['a.js', '--stop-timeout', '2147483.648']],
+    [['reload', '--pidfile', 'app.pid', '--timeout', '2147483.648']],
+    [['activate', 'a', '--current', 'c', '--pidfile', 'p', '--timeout', '2147483.648']],
     [['reload', '--pidfile', 'app.pid', '--timeout', 'soon']],
     [['reload']],
   ])('refuses %j', (argv) => {

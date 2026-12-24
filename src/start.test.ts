@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import type { StartConfig } from './config.js';
-import { statusFile } from './pidfile.js';
+import { now, statusFile } from './pidfile.js';
 import { defaultStartRuntime, start, type StartRuntime } from './start.js';
 import { FakeWorker, makeDirectory } from './test-utils.js';
 
@@ -41,10 +41,13 @@ describe('start', () => {
     const { config, signals, setupPrimary, runtime } = setup();
     const run = start(config, runtime);
     await vi.waitFor(() => expect(existsSync(config.pidfile!)).toBe(true));
+    const requestedAt = now();
     signals.emit('SIGHUP');
-    await vi.waitFor(() =>
-      expect(readFileSync(statusFile(config.pidfile!), 'utf8')).toBe('{"ok":true}'),
+    const status = await vi.waitFor(() =>
+      JSON.parse(readFileSync(statusFile(config.pidfile!), 'utf8')),
     );
+    expect(status).toEqual({ ok: true, requestedAt: expect.stringMatching(/^\d+$/) });
+    expect(BigInt(status.requestedAt) >= requestedAt).toBe(true);
     signals.emit('SIGTERM');
     await expect(run).resolves.toBe(0);
     expect(existsSync(config.pidfile!)).toBe(false);

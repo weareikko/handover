@@ -43,12 +43,21 @@ function parse<T>(parser: () => T): T {
   }
 }
 
+/** The longest timer of Node.js, in milliseconds: a longer one ends at once. */
+const LONGEST = 2 ** 31 - 1;
+
 function seconds(name: string, value: string): number {
   const number = Number(value);
   if (value.trim() === '' || !Number.isFinite(number) || number < 0) {
     throw new UsageError(`--${name} is a number of seconds, not "${value}".`);
   }
-  return number * 1000;
+  const time = number * 1000;
+  if (time > LONGEST) {
+    throw new UsageError(
+      `--${name} is ${Math.floor(LONGEST / 1000)} seconds at most, not "${value}".`,
+    );
+  }
+  return time;
 }
 
 function resolveReload(argv: string[], base: string): ReloadConfig {
