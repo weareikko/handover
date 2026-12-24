@@ -86,7 +86,11 @@ describe('resolveConfig', () => {
     [['a.js', '--unknown']],
     [['a.js', '--workers', '0']],
     [['a.js', '--start-timeout', 'soon']],
+    [['a.js', '--workers', '1.5']],
     [['a.js', '--start-timeout', '']],
+    [['a.js', '--drain-timeout=-1']],
+    [['a.js', '--stop-timeout', 'Infinity']],
+    [['reload', '--pidfile', 'app.pid', '--timeout', 'soon']],
     [['reload']],
   ])('refuses %j', (argv) => {
     expect(() => resolveConfig(argv, '/app')).toThrow(UsageError);

@@ -24,7 +24,7 @@ Two details make the difference with a simple cluster script:
 - An old process first leaves the distribution of the connections, then gets `SIGTERM`. With an immediate `SIGTERM`, a connection on its way to the process gets no answer.
 - Node.js destroys the idle connections of a server that closes, and a connection that has just arrived counts as idle. `handover` waits one second, so that its request is read.
 
-The test suite reloads an app 15 times while 18 clients send requests, and accepts no error.
+The test suite reloads an app 15 times, each time to a new version, while 18 clients send requests. It checks each answer, and accepts no error. The same clients find errors when the app restarts without `handover`.
 
 ## Start
 
