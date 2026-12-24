@@ -58,6 +58,8 @@ export class Supervisor {
   #active = new Set<WorkerLike>();
   /** Every live process: starting, in service, or finishing its requests. */
   readonly #alive = new Set<WorkerLike>();
+  /** The processes that got SIGTERM: each one gets it once. */
+  readonly #terminated = new WeakSet<WorkerLike>();
   readonly #done = Promise.withResolvers<number>();
   #generation = 0;
   #ready = false;
@@ -155,8 +157,8 @@ export class Supervisor {
       }
       return new Set(workers);
     } catch (error) {
-      // These processes listened: they can have requests. A full stop has already signalled them.
-      if (!this.#stopping) for (const worker of workers) this.#retire(worker);
+      // These processes listened: they can have requests.
+      for (const worker of workers) this.#retire(worker);
       throw error;
     }
   }
@@ -249,13 +251,15 @@ export class Supervisor {
    * its way to the process: its request would never get an answer.
    */
   #retire(worker: WorkerLike): void {
-    if (!this.#alive.has(worker)) return;
+    if (!this.#alive.has(worker) || this.#terminated.has(worker)) return;
     if (worker.isConnected()) worker.disconnect();
     const timer = setTimeout(() => this.#terminate(worker), this.#options.drainTimeout);
     worker.once('exit', () => clearTimeout(timer));
   }
 
   #terminate(worker: WorkerLike): void {
+    if (this.#terminated.has(worker)) return;
+    this.#terminated.add(worker);
     worker.process.kill('SIGTERM');
     // The channel of the cluster keeps the process alive: an app that waits until it has nothing
     // left to do, and does not call `process.exit()`, leaves only when this channel closes. The app

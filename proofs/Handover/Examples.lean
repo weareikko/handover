@@ -61,6 +61,12 @@ theorem stop_ends :
     .ended 0 ∈ (exec two (started ++ [.stop, .exit 0 false, .exit 1 false])).log := by
   decide
 
+/-- A stop after the end of the drain timer (4) of the process 0: no second SIGTERM for it. -/
+theorem stop_after_drain :
+    ((exec two (started ++ [.request, .listening 2, .listening 3, .fire 4, .stop])).log.filter
+      (· = .sigterm 0)).length = 1 := by
+  decide
+
 /-- In a stop, `disconnect()` comes after SIGTERM, at the end of a timer (2). -/
 theorem stop_disconnects :
     ∃ earlier, (exec two (started ++ [.stop, .fire 2])).log = .disconnect 0 :: earlier ∧

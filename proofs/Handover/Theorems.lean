@@ -53,7 +53,9 @@ theorem disconnect_retires {w : Nat}
   obtain ⟨ha | ⟨t, rest, rfl, ha⟩, hl⟩ := allowed h
   · exact Or.inl ha
   · obtain ⟨a, b, rfl⟩ := List.append_of_mem ha
-    exact Or.inr ⟨t, a, b, rfl, (logOk_split hl.2 rfl).1.2⟩
+    have := (logOk_split hl.2 rfl).1.2
+    simp only at this
+    exact Or.inr ⟨t, a, b, rfl, by grind⟩
 
 /-! ## b. Safe failure -/
 
@@ -72,7 +74,7 @@ theorem sigterm_of_channel {l : List Obs} {w : Nat} (h : LogOk cfg l) {t : Nat}
   obtain ⟨a, b, rfl⟩ := List.append_of_mem hw
   have := (logOk_split h rfl).1.2
   simp only at this
-  simp [this]
+  grind
 
 theorem retired_of_disconnect {l : List Obs} {w : Nat} (h : LogOk cfg l)
     (hw : .disconnect w ∈ l) : .retire w ∈ l ∨ .sigterm w ∈ l := by
@@ -91,7 +93,7 @@ theorem sigterm_of_sigkill {l : List Obs} {w : Nat} (h : LogOk cfg l) {t : Nat}
   obtain ⟨a, b, rfl⟩ := List.append_of_mem hw
   have := (logOk_split h rfl).1.2
   simp only at this
-  simp [this]
+  grind
 
 /-- A process in service gets a signal only in a full stop. -/
 theorem stopping_of_signaled {l : List Obs} {w : Nat} (h : LogOk cfg l) (hs : .serve w ∈ l)
@@ -186,10 +188,25 @@ theorem sigterm_after_drain {w : Nat}
     (h : (exec cfg events).log = later ++ .sigterm w :: earlier) (hn : .stopping ∉ earlier) :
     ∃ t since before, earlier = .ev (.fire t) :: (since ++ .armed t (.drain w) :: before) ∧
       .retire w ∈ before ∧ Left before w := by
-  obtain ⟨ha | ⟨t, rest, rfl, ha⟩, hl⟩ := allowed h
+  obtain ⟨⟨_, ha | ⟨t, rest, rfl, ha⟩⟩, hl⟩ := allowed h
   · exact absurd ha hn
   · obtain ⟨a, b, rfl⟩ := List.append_of_mem ha
     exact ⟨t, a, b, rfl, (logOk_split hl.2 rfl).1.2⟩
+
+/-- A process gets SIGTERM once, also in a full stop. -/
+theorem one_sigterm {w : Nat} (h : (exec cfg events).log = later ++ .sigterm w :: earlier) :
+    .sigterm w ∉ earlier :=
+  (allowed h).1.1
+
+/-- The stop timer, that gives SIGKILL, starts just after the only SIGTERM: a process has one at most,
+and its time counts from this SIGTERM. The same is true for the timer of `disconnect()`. -/
+theorem one_stop_timer {w t : Nat}
+    (h : (exec cfg events).log = later ++ .armed t (.stop w) :: earlier) :
+    ∃ t' rest, earlier = .armed t' (.channel w) :: .sigterm w :: rest ∧
+      ∀ t, .armed t (.stop w) ∉ rest ∧ .armed t (.channel w) ∉ rest := by
+  obtain ⟨⟨_, t', rest, rfl⟩, _, ⟨hs, _⟩, hl⟩ := allowed h
+  exact ⟨t', rest, rfl, fun t =>
+    ⟨fun hx => hs (sigterm_of_sigkill hl hx), fun hx => hs (sigterm_of_channel hl hx)⟩⟩
 
 /-- A process that was in service gets SIGKILL only at the end of its stop timer, which started after
 its SIGTERM. This is also true in a full stop. -/
@@ -200,7 +217,9 @@ theorem sigkill_after_sigterm {w : Nat}
   obtain ⟨⟨t, rest, rfl, ha⟩, hl⟩ := allowed h
   rcases ha with ha | ha
   · obtain ⟨a, b, rfl⟩ := List.append_of_mem ha
-    exact ⟨t, a, b, rfl, (logOk_split hl.2 rfl).1.2⟩
+    have := (logOk_split hl.2 rfl).1.2
+    simp only at this
+    exact ⟨t, a, b, rfl, by grind⟩
   · exact absurd hs ha.2.2
 
 /-! ## d. The last code wins -/

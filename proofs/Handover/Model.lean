@@ -116,6 +116,8 @@ structure State where
   active : List Nat := []
   connected : List Nat := []
   listened : List Nat := []
+  /-- `#terminated`. -/
+  terminated : List Nat := []
   timers : List (Nat × Purpose) := []
   main : Main := .idle
   /-- The `#replaceOne` calls that wait for a process, with the generation that they read. -/
@@ -145,7 +147,10 @@ def arm (p : Purpose) (s : State) : State :=
     log := .armed s.nextTimer p :: s.log }
 
 /-- `#terminate`. -/
-def terminate (s : State) (w : Nat) : State := ((s.emit (.sigterm w)).arm (.channel w)).arm (.stop w)
+def terminate (s : State) (w : Nat) : State :=
+  if w ∈ s.terminated then s
+  else
+    ((({ s with terminated := s.terminated ++ [w] }.emit (.sigterm w)).arm (.channel w)).arm (.stop w))
 
 def terminateAll (ws : List Nat) (s : State) : State := ws.foldl terminate s
 
@@ -157,7 +162,10 @@ def leave (w : Nat) (s : State) : State :=
 
 /-- `#retire`. -/
 def retire (s : State) (w : Nat) : State :=
-  if w ∈ s.alive then ((s.emit (.retire w)).leave w).arm (.drain w) else s
+  if w ∈ s.alive then
+    let s := s.emit (.retire w)
+    if w ∈ s.terminated then s else (s.leave w).arm (.drain w)
+  else s
 
 def retireAll (ws : List Nat) (s : State) : State := ws.foldl retire s
 
@@ -219,7 +227,7 @@ def putInService (ws : List Nat) (s : State) : State :=
 
 /-- `#startAll` throws: its `catch`, then the `catch` of `#replaceAll` or of `run`. -/
 def startAllFailed (cfg : Config) (batch : List Nat) (s : State) : State :=
-  let s := if s.stopping then s else s.retireAll batch
+  let s := s.retireAll batch
   if s.ready then (s.emit (.roundFailed s.replaced)).nextRound cfg false s.replaced
   else if s.stopping then s
   else s.startFailed

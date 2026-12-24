@@ -10,7 +10,8 @@ theorem emit_log {o : Obs} : s.log <:+ (s.emit o).log :=
   List.suffix_cons _ _
 
 theorem terminate_log {w : Nat} : s.log <:+ (s.terminate w).log := by
-  simp [terminate, emit, arm, List.suffix_cons_iff]
+  unfold terminate
+  split <;> simp [emit, arm, List.suffix_cons_iff]
 
 theorem foldl_log {f : State → Nat → State} (hf : ∀ s w, s.log <:+ (f s w).log) (ws : List Nat) :
     s.log <:+ (ws.foldl f s).log := by
@@ -27,7 +28,9 @@ theorem leave_log {w : Nat} : s.log <:+ (s.leave w).log := by
 
 theorem retire_log {w : Nat} : s.log <:+ (s.retire w).log := by
   unfold retire
-  split
+  dsimp only
+  repeat' split
+  · exact emit_log
   · exact (emit_log.trans leave_log).trans (List.suffix_cons _ _)
   · exact List.suffix_rfl
 
@@ -85,12 +88,8 @@ theorem putInService_log {ws : List Nat} : s.log <:+ (s.putInService ws).log :=
 theorem startAllFailed_log {batch : List Nat} : s.log <:+ (s.startAllFailed cfg batch).log := by
   unfold startAllFailed
   dsimp only
-  have h : s.log <:+ (if s.stopping then s else s.retireAll batch).log := by
-    split
-    · exact List.suffix_rfl
-    · exact retireAll_log
-  refine h.trans ?_
-  generalize (if s.stopping then s else s.retireAll batch) = s
+  refine (retireAll_log (ws := batch)).trans ?_
+  generalize s.retireAll batch = s
   split
   · exact emit_log.trans nextRound_log
   · split

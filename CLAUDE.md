@@ -35,7 +35,7 @@
 - Read no file of the package after the start: a deploy can delete the release that contains it.
 - `gate()` becomes text in a `data:` URL: use nothing from outside the function. It replaces the private `cluster._getServer()`: test a change with each supported version of Node.js.
 - The health check must never use the shared port: the old process could answer.
-- At a stop, `SIGTERM` comes before `disconnect()`, which closes the servers of the app before its own handler can.
+- At a stop, `SIGTERM` comes before `disconnect()`, which closes the servers of the app before its own handler can. Each process gets `SIGTERM` once, and the time before `SIGKILL` counts from it.
 - `activate` deletes only directories that contain its marker, and never deletes after a failure.
 - `cluster.setupPrimary()` cannot choose the Node.js binary: `start.ts` changes `process.execPath` only during the synchronous `cluster.fork()`.
 - Do not name an option `--env-file`: Node.js reads it itself, even after the name of the script.

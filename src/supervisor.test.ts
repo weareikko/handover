@@ -237,6 +237,54 @@ describe('Supervisor', () => {
     expect(forked[0]?.signals).toEqual(['SIGTERM', 'SIGKILL']);
   });
 
+  it('sends SIGTERM once when a stop comes after the drain time', async () => {
+    const { supervisor, forked } = setup();
+    void supervisor.run();
+    await flush();
+    forked[0]!.obedient = false;
+    await supervisor.reload();
+    await flush(3000);
+    expect(forked[0]?.signals).toEqual(['SIGTERM']);
+    await flush(1500);
+    supervisor.stop();
+    expect(forked[0]?.signals).toEqual(['SIGTERM']);
+    // SIGKILL comes 2 s after the first SIGTERM, and once.
+    await flush(499);
+    expect(forked[0]?.signals).toEqual(['SIGTERM']);
+    await flush(10_000);
+    expect(forked[0]?.signals).toEqual(['SIGTERM', 'SIGKILL']);
+  });
+
+  it('sends SIGTERM once when a stop comes before the end of the drain time', async () => {
+    const { supervisor, forked } = setup();
+    void supervisor.run();
+    await flush();
+    forked[0]!.obedient = false;
+    await supervisor.reload();
+    await flush(2500);
+    supervisor.stop();
+    await flush(10_000);
+    expect(forked[0]?.signals).toEqual(['SIGTERM', 'SIGKILL']);
+  });
+
+  it('gives an old process the time to handle SIGTERM when a stop ends a reload', async () => {
+    const { supervisor, forked, behavior } = setup();
+    void supervisor.run();
+    await flush();
+    behavior.next = 'silent';
+    void supervisor.reload();
+    for (const worker of forked) worker.obedient = false;
+    forked[1]!.listen();
+    supervisor.stop();
+    await flush(199);
+    expect(forked.map((worker) => worker.signals)).toEqual([['SIGTERM'], ['SIGTERM']]);
+    expect(forked.map((worker) => worker.connected)).toEqual([true, true]);
+    await flush(1);
+    expect(forked.map((worker) => worker.connected)).toEqual([false, false]);
+    await flush(10_000);
+    expect(forked.map((worker) => worker.signals.length)).toEqual([2, 2]);
+  });
+
   it('keeps the old process when the new version does not start', async () => {
     const { supervisor, forked, behavior, onReload } = setup();
     void supervisor.run();

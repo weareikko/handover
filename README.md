@@ -243,7 +243,7 @@ The order of the operations in a reload is easy to break. [Lean 4](https://lean-
 
 - **No gap:** a reload retires a process in service only when all the new processes listen and are alive.
 - **Safe failure:** a round of a reload that fails retires no process in service. When several requests come during one reload, a first round can succeed and the last one fail: the reload then reports a failure, and says that a version that started during the reload is in service. Without these words, only processes from before the reload are in service.
-- **Order:** outside a full stop, a process leaves the distribution of the connections first, and gets `SIGTERM` only after the drain time. It is true for the old processes, and for the new ones that listened in a start that fails.
+- **Order:** outside a full stop, a process leaves the distribution of the connections first, and gets `SIGTERM` only after the drain time. It is true for the old processes, and for the new ones that listened in a start that fails. Each process gets `SIGTERM` once, also in a full stop, and the time before `SIGKILL` counts from it.
 - **The last code wins:** a reload reports a success only when the processes in service were all started after the last request.
 - **Clean stop:** after a stop, no process starts, and `handover` ends only when no process is alive.
 
