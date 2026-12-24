@@ -40,6 +40,16 @@ const cases: Record<string, (trace: Trace) => boolean> = {
   'crash of a process in service': (trace) => has(trace, 'crashed'),
   'replacement that does not start': (trace) => has(trace, 'replace failed'),
   'first start that fails': (trace) => has(trace, 'start failed'),
+  'failed reload after a process listened': ({ steps }) =>
+    steps.some(
+      ({ effects }) =>
+        effects.includes('round failed') && effects.some((effect) => effect.endsWith('drain')),
+    ),
+  'first start that fails after a process listened': ({ steps }) =>
+    steps.some(
+      ({ effects }) =>
+        effects.includes('start failed') && effects.some((effect) => effect.endsWith('drain')),
+    ),
   'fork that throws': (trace) => trace.throws.length > 0,
   'process that the system cannot run': ({ steps }) =>
     steps.some(({ event }) => event.startsWith('spawnError')),
@@ -52,7 +62,7 @@ const cases: Record<string, (trace: Trace) => boolean> = {
       ({ event, effects }) =>
         event.startsWith('listening') &&
         effects.some((effect) => effect.endsWith('drain')) &&
-        !effects.includes('round ok'),
+        !effects.some((effect) => /^(round|start) /.test(effect)),
     ),
 };
 

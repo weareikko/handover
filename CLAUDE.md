@@ -30,7 +30,7 @@
 
 ## Rules that the tests protect
 
-- Retire an old process with `disconnect()` first, and `SIGTERM` only after the drain time. The other order loses requests.
+- Retire an old process with `disconnect()` first, and `SIGTERM` only after the drain time. The other order loses requests. A process that listened in a start that fails can have requests too: retire it in the same way.
 - Never resolve the symbolic link of `--cwd`: each reload must follow it again.
 - Read no file of the package after the start: a deploy can delete the release that contains it.
 - `gate()` becomes text in a `data:` URL: use nothing from outside the function. It replaces the private `cluster._getServer()`: test a change with each supported version of Node.js.

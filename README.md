@@ -21,7 +21,7 @@ npx handover reload --pidfile app.pid
 
 Two details make the difference with a simple cluster script:
 
-- An old process first leaves the distribution of the connections, then gets `SIGTERM`. With an immediate `SIGTERM`, a connection on its way to the process gets no answer.
+- An old process first leaves the distribution of the connections, then gets `SIGTERM`. With an immediate `SIGTERM`, a connection on its way to the process gets no answer. With several processes, the ones that listened in a start that fails leave in the same way.
 - Node.js destroys the idle connections of a server that closes, and a connection that has just arrived counts as idle. `handover` waits one second, so that its request is read.
 
 The test suite reloads an app 15 times, each time to a new version, while 18 clients send requests. It checks each answer, and accepts no error. The same clients find errors when the app restarts without `handover`.
@@ -243,7 +243,7 @@ The order of the operations in a reload is easy to break. [Lean 4](https://lean-
 
 - **No gap:** a reload retires a process in service only when all the new processes listen and are alive.
 - **Safe failure:** a round of a reload that fails retires no process in service. When several requests come during one reload, a first round can succeed and the last one fail: the reload then reports a failure, and the processes of the first round are in service.
-- **Order:** outside a full stop, a process that was in service leaves the distribution of the connections first, and gets `SIGTERM` only after the drain time. The new processes of a failed start get `SIGTERM` at once: they were never in service.
+- **Order:** outside a full stop, a process leaves the distribution of the connections first, and gets `SIGTERM` only after the drain time. It is true for the old processes, and for the new ones that listened in a start that fails.
 - **The last code wins:** a reload reports a success only when the processes in service were all started after the last request.
 - **Clean stop:** after a stop, no process starts, and `handover` ends only when no process is alive.
 

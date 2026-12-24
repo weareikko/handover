@@ -122,7 +122,8 @@ structure State where
   reloading : Bool := false
   pending : Bool := false
   stopping : Bool := false
-  exitCode : Nat := 0
+  /-- Set when no process starts any more: `run()` ends with the last process. -/
+  exitCode : Option Nat := none
   ended : Bool := false
   log : List Obs := []
   deriving Repr
@@ -139,8 +140,7 @@ def arm (p : Purpose) (s : State) : State :=
     log := .armed s.nextTimer p :: s.log }
 
 /-- `#terminate`. -/
-def terminate (s : State) (w : Nat) : State :=
-  if w ∈ s.alive then ((s.emit (.sigterm w)).arm (.channel w)).arm (.stop w) else s
+def terminate (s : State) (w : Nat) : State := ((s.emit (.sigterm w)).arm (.channel w)).arm (.stop w)
 
 def terminateAll (ws : List Nat) (s : State) : State := ws.foldl terminate s
 
@@ -151,20 +151,28 @@ def leave (w : Nat) (s : State) : State :=
   else s
 
 /-- `#retire`. -/
-def retire (s : State) (w : Nat) : State := ((s.emit (.retire w)).leave w).arm (.drain w)
+def retire (s : State) (w : Nat) : State :=
+  if w ∈ s.alive then ((s.emit (.retire w)).leave w).arm (.drain w) else s
 
 def retireAll (ws : List Nat) (s : State) : State := ws.foldl retire s
 
 /-- `#finishWhenEmpty`. A promise resolves only once. -/
 def finishWhenEmpty (s : State) : State :=
-  if s.alive = [] ∧ s.ended = false then { s with ended := true }.emit (.ended s.exitCode) else s
+  match s.exitCode with
+  | some code =>
+    if s.alive = [] ∧ s.ended = false then { s with ended := true }.emit (.ended code) else s
+  | none => s
 
 /-- `stop`. -/
 def stopAll (code : Nat) (s : State) : State :=
   if s.stopping then s
   else
-    let s := { s with stopping := true, exitCode := code }.emit .stopping
+    let s := { s with stopping := true, exitCode := some (s.exitCode.getD code) }.emit .stopping
     (s.terminateAll s.alive).finishWhenEmpty
+
+/-- The `catch` of `run`. -/
+def startFailed (s : State) : State :=
+  ({ s with exitCode := some 1 }.emit .startFailed).finishWhenEmpty
 
 /-- The synchronous part of `#start`. No process when the supervisor stops or when `fork` throws. -/
 def fork (cfg : Config) (s : State) : State × Option Nat :=
@@ -199,10 +207,10 @@ def putInService (ws : List Nat) (s : State) : State :=
 
 /-- `#startAll` throws: its `catch`, then the `catch` of `#replaceAll` or of `run`. -/
 def startAllFailed (cfg : Config) (batch : List Nat) (s : State) : State :=
-  let s := s.terminateAll batch
+  let s := if s.stopping then s else s.retireAll batch
   if s.ready then (s.emit .roundFailed).nextRound cfg false
   else if s.stopping then s
-  else (s.emit .startFailed).stopAll 1
+  else s.startFailed
 
 /-- `#startAll` returns: the rest of `#replaceAll` or of `run`. -/
 def startAllDone (cfg : Config) (batch : List Nat) (s : State) : State :=
@@ -314,9 +322,8 @@ def removeUnborn (w : Nat) (s : State) : State :=
 /-- The listener of `exit`. -/
 def exited (cfg : Config) (w : Nat) (early : Bool) (s : State) : State :=
   let wasActive := w ∈ s.active
-  let s := s.remove w
-  if s.stopping then s.finishWhenEmpty.settle cfg w false
-  else if wasActive then
+  let s := (s.remove w).finishWhenEmpty
+  if wasActive ∧ s.stopping = false then
     let s := s.emit (.crashed w)
     if early then s.arm (.retry s.generation) else s.replaceOne cfg s.generation
   else s.settle cfg w false
@@ -326,9 +333,7 @@ def handle (cfg : Config) (s : State) : Event → State
   | .stop => s.stopAll 0
   | .listening w => (s.hears w).settle cfg w true
   | .exit w early => s.exited cfg w early
-  | .spawnError w =>
-    let s := s.removeUnborn w
-    (if s.stopping then s.finishWhenEmpty else s).settle cfg w false
+  | .spawnError w => (s.removeUnborn w).finishWhenEmpty.settle cfg w false
   | .childError w => s.emit (.childLog w)
   | .disconnected w => { s with connected := s.connected.filter (· ≠ w) }
   | .fire t =>

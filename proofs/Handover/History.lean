@@ -10,8 +10,7 @@ theorem emit_log {o : Obs} : s.log <:+ (s.emit o).log :=
   List.suffix_cons _ _
 
 theorem terminate_log {w : Nat} : s.log <:+ (s.terminate w).log := by
-  unfold terminate
-  split <;> simp [emit, arm, List.suffix_cons_iff]
+  simp [terminate, emit, arm, List.suffix_cons_iff]
 
 theorem foldl_log {f : State → Nat → State} (hf : ∀ s w, s.log <:+ (f s w).log) (ws : List Nat) :
     s.log <:+ (ws.foldl f s).log := by
@@ -26,22 +25,29 @@ theorem leave_log {w : Nat} : s.log <:+ (s.leave w).log := by
   unfold leave
   split <;> simp [emit]
 
-theorem retire_log {w : Nat} : s.log <:+ (s.retire w).log :=
-  (emit_log.trans leave_log).trans (List.suffix_cons _ _)
+theorem retire_log {w : Nat} : s.log <:+ (s.retire w).log := by
+  unfold retire
+  split
+  · exact (emit_log.trans leave_log).trans (List.suffix_cons _ _)
+  · exact List.suffix_rfl
 
 theorem retireAll_log {ws : List Nat} : s.log <:+ (s.retireAll ws).log :=
   foldl_log (fun _ _ => retire_log) ws
 
 theorem finishWhenEmpty_log : s.log <:+ s.finishWhenEmpty.log := by
   unfold finishWhenEmpty
-  split <;> simp [emit]
+  repeat' split
+  all_goals simp [emit]
 
 theorem stopAll_log {code : Nat} : s.log <:+ (s.stopAll code).log := by
   unfold stopAll
   split
   · exact List.suffix_rfl
-  · exact (emit_log (s := { s with stopping := true, exitCode := code })).trans
+  · exact (emit_log (s := { s with stopping := true, exitCode := some (s.exitCode.getD code) })).trans
       (terminateAll_log.trans finishWhenEmpty_log)
+
+theorem startFailed_log : s.log <:+ s.startFailed.log :=
+  (emit_log (s := { s with exitCode := some 1 })).trans finishWhenEmpty_log
 
 theorem fork_log : s.log <:+ (s.fork cfg).1.log := by
   unfold fork
@@ -76,12 +82,17 @@ theorem putInService_log {ws : List Nat} : s.log <:+ (s.putInService ws).log :=
 theorem startAllFailed_log {batch : List Nat} : s.log <:+ (s.startAllFailed cfg batch).log := by
   unfold startAllFailed
   dsimp only
-  refine terminateAll_log.trans (?_ : (s.terminateAll batch).log <:+ _)
+  have h : s.log <:+ (if s.stopping then s else s.retireAll batch).log := by
+    split
+    · exact List.suffix_rfl
+    · exact retireAll_log
+  refine h.trans ?_
+  generalize (if s.stopping then s else s.retireAll batch) = s
   split
   · exact emit_log.trans nextRound_log
   · split
     · exact List.suffix_rfl
-    · exact emit_log.trans stopAll_log
+    · exact startFailed_log
 
 theorem startAllDone_log {batch : List Nat} : s.log <:+ (s.startAllDone cfg batch).log := by
   unfold startAllDone
@@ -164,20 +175,15 @@ theorem step_log {e : Event} : s.log <:+ (s.step cfg e).log := by
     | listening w => exact settle_log (s := s.hears w)
     | exit w early =>
       simp only [handle, exited]
+      refine (finishWhenEmpty_log (s := s.remove w)).trans ?_
+      generalize (s.remove w).finishWhenEmpty = s
       split
-      · exact (finishWhenEmpty_log (s := s.remove w)).trans settle_log
-      · split
-        · refine (emit_log (o := .crashed w)).trans
-            (?_ : ((s.remove w).emit (.crashed w)).log <:+ _)
-          split
-          · exact List.suffix_cons _ _
-          · exact replaceOne_log
-        · exact settle_log (s := s.remove w)
-    | spawnError w =>
-      simp only [handle]
-      split
-      · exact (finishWhenEmpty_log (s := s.removeUnborn w)).trans settle_log
-      · exact settle_log (s := s.removeUnborn w)
+      · refine (emit_log (o := .crashed w)).trans (?_ : (s.emit (.crashed w)).log <:+ _)
+        split
+        · exact List.suffix_cons _ _
+        · exact replaceOne_log
+      · exact settle_log
+    | spawnError w => exact (finishWhenEmpty_log (s := s.removeUnborn w)).trans settle_log
     | childError w => exact List.suffix_cons _ _
     | disconnected w => exact List.suffix_rfl
     | fire t =>

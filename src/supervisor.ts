@@ -59,7 +59,8 @@ export class Supervisor {
   #reloading = false;
   #pending = false;
   #stopping = false;
-  #exitCode = 0;
+  /** Set when no process starts any more: `run()` ends with the last process. */
+  #exitCode: number | undefined;
 
   constructor(options: SupervisorOptions) {
     this.#options = options;
@@ -72,7 +73,9 @@ export class Supervisor {
     } catch (error) {
       if (!this.#stopping) {
         this.#options.log(`The app did not start: ${errorMessage(error)}`);
-        this.stop(1);
+        // The processes that listened finish their requests: see `#startAll()`.
+        this.#exitCode = 1;
+        this.#finishWhenEmpty();
       }
       return this.#done.promise;
     }
@@ -108,7 +111,7 @@ export class Supervisor {
   stop(exitCode = 0): void {
     if (this.#stopping) return;
     this.#stopping = true;
-    this.#exitCode = exitCode;
+    this.#exitCode ??= exitCode;
     for (const worker of this.#alive) this.#terminate(worker);
     this.#finishWhenEmpty();
   }
@@ -141,7 +144,8 @@ export class Supervisor {
       }
       return new Set(workers);
     } catch (error) {
-      for (const worker of workers) this.#terminate(worker);
+      // These processes listened: they can have requests. A full stop has already signalled them.
+      if (!this.#stopping) for (const worker of workers) this.#retire(worker);
       throw error;
     }
   }
@@ -176,7 +180,7 @@ export class Supervisor {
       clearTimeout(timer);
       this.#alive.delete(worker);
       started.reject(error);
-      if (this.#stopping) this.#finishWhenEmpty();
+      this.#finishWhenEmpty();
     });
     // The health check runs in the process, which says why it is not ready: see `health.ts`.
     worker.on('message', (message) => {
@@ -193,10 +197,9 @@ export class Supervisor {
       this.#alive.delete(worker);
       const reason = signal ? `signal ${signal}` : `code ${code}`;
       started.reject(new Error(`the process exited with ${reason}`));
+      this.#finishWhenEmpty();
       const wasActive = this.#active.delete(worker);
-      if (this.#stopping) {
-        this.#finishWhenEmpty();
-      } else if (wasActive) {
+      if (wasActive && !this.#stopping) {
         log(`Process ${worker.process.pid} exited with ${reason}, starting a new one.`);
         void this.#replaceOne(Date.now() - listeningAt < RETRY_DELAY);
       }
@@ -235,13 +238,13 @@ export class Supervisor {
    * its way to the process: its request would never get an answer.
    */
   #retire(worker: WorkerLike): void {
+    if (!this.#alive.has(worker)) return;
     if (worker.isConnected()) worker.disconnect();
     const timer = setTimeout(() => this.#terminate(worker), this.#options.drainTimeout);
     worker.once('exit', () => clearTimeout(timer));
   }
 
   #terminate(worker: WorkerLike): void {
-    if (!this.#alive.has(worker)) return;
     worker.process.kill('SIGTERM');
     // The channel of the cluster keeps the process alive: an app that waits until it has nothing
     // left to do, and does not call `process.exit()`, leaves only when this channel closes. The app
@@ -255,6 +258,6 @@ export class Supervisor {
   }
 
   #finishWhenEmpty(): void {
-    if (this.#alive.size === 0) this.#done.resolve(this.#exitCode);
+    if (this.#exitCode !== undefined && this.#alive.size === 0) this.#done.resolve(this.#exitCode);
   }
 }

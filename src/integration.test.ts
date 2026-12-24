@@ -53,6 +53,16 @@ setInterval(checkTest, 1000);
 
 const BROKEN = "throw new Error('broken')";
 
+/** The first process of this release listens, the next one stops 300 ms later. No SIGTERM handler. */
+const HALF_BROKEN = `
+import { mkdirSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+if (!mkdirSync('started', { recursive: true })) {
+  await sleep(300);
+  throw new Error('broken');
+}
+${APP.replace(/^process.on.*$/m, '')}`;
+
 interface Release {
   name: string;
   color: string;
@@ -368,6 +378,53 @@ describe('handover', () => {
     record('3 processes', '5 reloads', result);
     expect(result.errors).toEqual([]);
     expect(result.requests).toBeGreaterThan(1000);
+  });
+
+  it('loses no request of the processes that listened when the others do not start', async () => {
+    await stop();
+    await run(BIN, '--workers', '3');
+    const running = load();
+    /* oxlint-disable no-await-in-loop -- one reload at a time */
+    for (let round = 1; round <= 5; round += 1) {
+      const count = startedPids().length;
+      release(`half-${round}`, { source: HALF_BROKEN });
+      expect(await reload()).toBe(1);
+      const fresh = startedPids().slice(count);
+      expect(fresh).toHaveLength(1);
+      await vi.waitFor(() => expect(fresh.filter(isRunning)).toEqual([]), { timeout: 15_000 });
+    }
+    /* oxlint-enable no-await-in-loop */
+    const result = await running.stop();
+    record('3 processes', '5 reloads refused at the second process', result);
+    expect(result.errors).toEqual([]);
+    expect(result.requests).toBeGreaterThan(1000);
+  });
+
+  it('finishes the requests of a first start that fails', async () => {
+    await stop();
+    release('half', { source: HALF_BROKEN });
+    inService = 1;
+    app = spawn(
+      process.execPath,
+      [
+        BIN,
+        'app.mjs',
+        '--cwd',
+        'current',
+        '--dotenv',
+        '.env',
+        '--workers',
+        '3',
+        '--',
+        String(port),
+      ],
+      { cwd: directory, env: environment() },
+    );
+    const exited = once(app, 'exit');
+    // The process that listens gets this request before the second one stops.
+    const answer = await vi.waitFor(() => get('/slow'), { timeout: 10_000, interval: 20 });
+    expect(answer).toMatch(/^half /);
+    await expect(exited).resolves.toEqual([1, null]);
   });
 
   it('keeps the old version when its Node.js binary is missing or cannot run', async () => {
