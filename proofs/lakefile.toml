@@ -1,0 +1,10 @@
+name = "handover"
+defaultTargets = ["Handover"]
+
+[[lean_lib]]
+name = "Handover"
+# A limit of memory for each Lean process, in megabytes.
+moreLeanArgs = ["-M", "2048"]
+
+[lean_lib.leanOptions]
+warningAsError = true

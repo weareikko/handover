@@ -13,6 +13,7 @@
 - Installed package: `npm run test:package` (packs, installs in an empty project, starts, reloads, stops)
 - Build: `npm run build`
 - Real frameworks: `npm run test:frameworks -- <name>` (`frameworks/run.js`, installs the app; its own workflow, `frameworks.yml`)
+- Proofs and replay: `npm run proofs` (needs Docker)
 - Landing page: `npm run site:dev`, `npm run site:build` (to `site/dist/`)
 
 ## Architecture map
@@ -24,6 +25,7 @@
 - `src/health.ts`: `gate()` runs in each app process. It keeps the servers out of the cluster until one answers `--health`.
 - `src/activate.ts`: link, reload or restart, return to the previous release, deletion of old releases. `src/lock.ts`: one activation at a time.
 - `src/config.ts`: argv. `src/cli.ts`: `main(argv, runtime)`, help and version. `src/errors.ts`: errors with a hint.
+- `proofs/`: a Lean model of `supervisor.ts` with its theorems, and the replay that compares both. After a change of `supervisor.ts`, change `Handover/Model.lean` too. Not in the npm package.
 - `site/`: the landing page, not in the npm package. One font size, two weights, black and white, four columns: keep it so. `demo.ts` gives each frame of the demo, `main.ts` plays it and changes the theme. `vite.config.ts` writes `_headers`, with the hashes of the inline code for the security policy: add no `style` attribute and no other origin. The options, the limits and the examples repeat the README: change both.
 
 ## Rules that the tests protect
