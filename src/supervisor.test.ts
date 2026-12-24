@@ -55,15 +55,42 @@ describe('Supervisor', () => {
     expect(forked.map((worker) => worker.signals)).toEqual([['SIGTERM'], ['SIGTERM']]);
   });
 
-  it('returns 1 when the app does not start, and stops the processes that did', async () => {
+  it('returns 1 when the app does not start, after the requests of the processes that did', async () => {
     const { supervisor, forked, behavior, log, onReady } = setup({ workers: 2 });
+    const run = supervisor.run();
+    const ended = vi.fn<() => void>();
+    void run.then(ended);
+    behavior.next = 'crash';
+    await flush();
+    expect(log).toHaveBeenCalledWith('The app did not start: the process exited with code 1');
+    expect(forked[0]?.connected).toBe(false);
+    await flush(2999);
+    expect(forked[0]?.signals).toEqual([]);
+    expect(ended).not.toHaveBeenCalled();
+    await flush(1);
+    expect(forked[0]?.signals).toEqual(['SIGTERM']);
+    await expect(run).resolves.toBe(1);
+    expect(onReady).not.toHaveBeenCalled();
+  });
+
+  it('does not wait when the processes of a failed start leave by themselves', async () => {
+    const { supervisor, forked, behavior } = setup({ workers: 2 });
     const run = supervisor.run();
     behavior.next = 'crash';
     await flush();
+    forked[0]!.exit(0);
     await expect(run).resolves.toBe(1);
+    expect(forked[0]?.signals).toEqual([]);
+  });
+
+  it('stops at once during the last requests of a failed start', async () => {
+    const { supervisor, forked, behavior } = setup({ workers: 2 });
+    const run = supervisor.run();
+    behavior.next = 'crash';
+    await flush();
+    supervisor.stop();
     expect(forked[0]?.signals).toEqual(['SIGTERM']);
-    expect(onReady).not.toHaveBeenCalled();
-    expect(log).toHaveBeenCalledWith('The app did not start: the process exited with code 1');
+    await expect(run).resolves.toBe(1);
   });
 
   it('kills a process that never listens', async () => {
@@ -237,7 +264,12 @@ describe('Supervisor', () => {
       ok: false,
       error: 'a process stopped just after its start',
     });
+    // It can have requests: it leaves as an old process does.
+    expect(forked[3]?.connected).toBe(false);
+    expect(forked[3]?.signals).toEqual([]);
+    await flush(3000);
     expect(forked[3]?.signals).toEqual(['SIGTERM']);
+    expect(forked[2]?.signals).toEqual([]);
   });
 
   it('starts one more round for a reload asked during a reload', async () => {

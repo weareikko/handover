@@ -137,42 +137,18 @@ theorem failure_is_last_round
 
 /-! ## c. Order -/
 
-/-- Outside a full stop, a process that was in service gets SIGTERM only at the end of its drain
-timer. This timer started after `#retire`, and after the process left the distribution of the
-connections: by `disconnect()`, or by itself before. -/
+/-- Outside a full stop, a process gets SIGTERM only at the end of its drain timer. This timer started
+after `#retire`, and after the process left the distribution of the connections: by `disconnect()`, or
+by itself before. It is true for each process that can have a request, also the ones that listened in a
+start that failed. -/
 theorem sigterm_after_drain {w : Nat}
-    (h : (exec cfg events).log = later ++ .sigterm w :: earlier) (hs : .serve w ∈ earlier)
-    (hn : .stopping ∉ earlier) :
+    (h : (exec cfg events).log = later ++ .sigterm w :: earlier) (hn : .stopping ∉ earlier) :
     ∃ t since before, earlier = .ev (.fire t) :: (since ++ .armed t (.drain w) :: before) ∧
       .retire w ∈ before ∧ Left before w := by
-  obtain ⟨ha, hl⟩ := allowed h
-  rcases ha with ha | ⟨t, rest, rfl, ha⟩ | ha
+  obtain ⟨ha | ⟨t, rest, rfl, ha⟩, hl⟩ := allowed h
   · exact absurd ha hn
   · obtain ⟨a, b, rfl⟩ := List.append_of_mem ha
     exact ⟨t, a, b, rfl, (logOk_split hl.2 rfl).1.2⟩
-  · exact absurd hs ha.1
-
-/-- The other SIGTERM outside a full stop: a new process of a failed start. It was never in service
-before, and it never is later, except when a full stop starts. -/
-theorem sigterm_without_retire {w : Nat}
-    (h : (exec cfg events).log = later ++ .sigterm w :: earlier) (hr : .retire w ∉ earlier)
-    (hn : .stopping ∉ earlier) :
-    .serve w ∉ earlier ∧ (.serve w ∈ later → .stopping ∈ later) := by
-  obtain ⟨ha, hl⟩ := allowed h
-  have hret : ∀ t, .armed t (.drain w) ∈ earlier → .retire w ∈ earlier := by
-    intro t ht
-    obtain ⟨a, b, rfl⟩ := List.append_of_mem ht
-    have := (logOk_split hl rfl).1.2.1
-    simp [this]
-  refine ⟨?_, fun hx => ?_⟩
-  · rcases ha with ha | ⟨t, rest, rfl, ha⟩ | ha
-    · exact absurd ha hn
-    · exact absurd (hret t (by simp [ha])) hr
-    · exact ha.1
-  · obtain ⟨a, b, rfl⟩ := List.append_of_mem hx
-    have h' : (exec cfg events).log = a ++ .serve w :: (b ++ .sigterm w :: earlier) := by simp [h]
-    have := (allowed h').1.2.2.2.2 (Or.inl (by simp))
-    grind
 
 /-- A process that was in service gets SIGKILL only at the end of its stop timer, which started after
 its SIGTERM. This is also true in a full stop. -/
@@ -221,6 +197,11 @@ theorem no_fork_while_stopping {w : Nat}
     (h : (exec cfg events).log = later ++ .forked w :: earlier) : .stopping ∉ earlier :=
   (allowed h).1.1
 
+/-- No process is forked after a first start that failed. -/
+theorem no_fork_after_failed_start {w : Nat}
+    (h : (exec cfg events).log = later ++ .forked w :: earlier) : .startFailed ∉ earlier :=
+  (allowed h).1.2.1
+
 /-- After a stop request, every process was forked before it. -/
 theorem no_fork_after_stop {before after : List Event} {w : Nat}
     (h : .forked w ∈ (exec cfg (before ++ .stop :: after)).log) :
@@ -245,17 +226,20 @@ theorem no_fork_after_stop {before after : List Event} {w : Nat}
     · simpa [State.emit] using h
     · simp [Stops, Ends] at h
 
-/-- `run()` ends only in a full stop, and only when every process that was ever forked has ended. -/
+/-- `run()` ends only in a full stop or after a first start that failed, and only when every process that
+was ever forked has ended. -/
 theorem run_ends_empty {code : Nat} {w : Nat}
     (h : (exec cfg events).log = later ++ .ended code :: earlier)
-    (hw : .forked w ∈ (exec cfg events).log) : .stopping ∈ earlier ∧ Dead earlier w := by
+    (hw : .forked w ∈ (exec cfg events).log) :
+    (.stopping ∈ earlier ∨ .startFailed ∈ earlier) ∧ Dead earlier w := by
   obtain ⟨⟨hs, hd⟩, _⟩ := allowed h
   refine ⟨hs, hd w ?_⟩
   rw [h] at hw
   rcases List.mem_append.mp hw with hw | hw
   · obtain ⟨a, b, rfl⟩ := List.append_of_mem hw
-    have := no_fork_while_stopping (cfg := cfg) (events := events) (later := a)
-      (earlier := b ++ .ended code :: earlier) (w := w) (by rw [h]; simp)
+    have h' : (exec cfg events).log = a ++ .forked w :: (b ++ .ended code :: earlier) := by simp [h]
+    have := no_fork_while_stopping h'
+    have := no_fork_after_failed_start h'
     grind
   · simpa using hw
 

@@ -40,12 +40,21 @@ theorem reload_fails :
       (exec two failed).active = [0, 1] := by
   decide
 
-/-- The second new process stops: the first one gets SIGTERM at once, with no drain timer. -/
+/-- The second new process stops: the first one, that listened, leaves as an old process does. -/
 def halfFailed : List Event := started ++ [.request, .listening 2, .exit 3 false]
 
-theorem failed_start_terminates :
-    .sigterm 2 ∈ (exec two halfFailed).log ∧ .retire 2 ∉ (exec two halfFailed).log ∧
-      .stopping ∉ (exec two halfFailed).log := by
+theorem failed_start_drains :
+    .disconnect 2 ∈ (exec two halfFailed).log ∧ .sigterm 2 ∉ (exec two halfFailed).log ∧
+      .sigterm 2 ∈ (exec two (halfFailed ++ [.fire 4])).log ∧
+      .stopping ∉ (exec two (halfFailed ++ [.fire 4])).log := by
+  decide
+
+/-- The same in the first start: `run()` ends when the last process has left, with no stop and no
+signal. -/
+theorem failed_first_start_drains :
+    .disconnect 0 ∈ (exec two [.listening 0, .exit 1 false]).log ∧
+      .sigterm 0 ∉ (exec two [.listening 0, .exit 1 false]).log ∧
+      .ended 1 ∈ (exec two [.listening 0, .exit 1 false, .exit 0 false]).log := by
   decide
 
 theorem stop_ends :
