@@ -56,6 +56,13 @@ export class Supervisor {
   readonly #options: SupervisorOptions;
   /** The processes in service. */
   #active = new Set<WorkerLike>();
+  /**
+   * The processes in service that started before the last reload, perhaps with old code. They serve
+   * the app while processes are missing, and leave when the last code starts again.
+   */
+  readonly #standIns = new Set<WorkerLike>();
+  /** The processes that do not listen yet. */
+  readonly #starting = new Set<WorkerLike>();
   /** Every live process: starting, in service, or finishing its requests. */
   readonly #alive = new Set<WorkerLike>();
   /** The processes that got SIGTERM: each one gets it once. */
@@ -130,6 +137,7 @@ export class Supervisor {
       const fresh = await this.#startAll();
       const previous = this.#active;
       this.#active = fresh;
+      this.#standIns.clear();
       this.#generation += 1;
       for (const worker of previous) this.#retire(worker);
       this.#options.log('Reload: the new version is in service.');
@@ -175,7 +183,9 @@ export class Supervisor {
     let listeningAt = 0;
     let state = 'no server listens';
     this.#alive.add(worker);
+    this.#starting.add(worker);
     const timer = setTimeout(() => {
+      this.#starting.delete(worker);
       const time = `${startTimeout / 1000} s`;
       const reason = health
         ? `no good answer on ${health} after ${time} (${state})`
@@ -191,6 +201,7 @@ export class Supervisor {
       }
       // The system could not run the binary: there is no process, and no `exit` event will come.
       clearTimeout(timer);
+      this.#starting.delete(worker);
       this.#alive.delete(worker);
       started.reject(error);
       this.#finishWhenEmpty();
@@ -202,19 +213,23 @@ export class Supervisor {
     });
     worker.once('listening', () => {
       clearTimeout(timer);
+      this.#starting.delete(worker);
       listeningAt = Date.now();
       started.resolve(worker);
     });
     worker.once('exit', (code, signal) => {
       clearTimeout(timer);
+      this.#starting.delete(worker);
       this.#alive.delete(worker);
       const reason = signal ? `signal ${signal}` : `code ${code}`;
       started.reject(new Error(`the process exited with ${reason}`));
       this.#finishWhenEmpty();
       const wasActive = this.#active.delete(worker);
+      const stoodIn = this.#standIns.delete(worker);
       if (wasActive && !this.#stopping) {
         log(`Process ${worker.process.pid} exited with ${reason}, starting a new one.`);
-        void this.#replaceOne(Date.now() - listeningAt < RETRY_DELAY);
+        // The process that a stand-in waits for already has its own `#replaceOne()`.
+        if (!stoodIn) void this.#replaceOne(Date.now() - listeningAt < RETRY_DELAY);
       }
     });
     return started.promise;
@@ -228,20 +243,37 @@ export class Supervisor {
       try {
         // oxlint-disable-next-line no-await-in-loop -- retry until it starts
         const worker = await this.#start();
-        if (generation === this.#generation) this.#active.add(worker);
-        else this.#retire(worker);
+        this.#putInService(worker, generation);
         return;
       } catch (error) {
         if (this.#stopping) return;
         this.#options.log(`The new process did not start: ${errorMessage(error)}`);
-        // Nothing serves the app any more: let the process manager start again.
-        if (this.#active.size === 0 && !this.#reloading) {
+        // Nothing serves the app any more, and nothing can soon: let the process manager start again.
+        if (this.#active.size === 0 && this.#starting.size === 0) {
           this.stop(1);
           return;
         }
         // oxlint-disable-next-line no-await-in-loop -- wait between two tries
         await delay(RETRY_DELAY);
       }
+    }
+  }
+
+  /** `generation`: the last reload when this replacement started. */
+  #putInService(worker: WorkerLike, generation: number): void {
+    const { workers } = this.#options;
+    if (generation === this.#generation) {
+      this.#active.add(worker);
+      const [standIn] = this.#standIns;
+      if (!standIn || this.#active.size <= workers) return;
+      this.#active.delete(standIn);
+      this.#standIns.delete(standIn);
+      this.#retire(standIn);
+    } else if (this.#active.size < workers) {
+      this.#active.add(worker);
+      this.#standIns.add(worker);
+    } else {
+      this.#retire(worker);
     }
   }
 

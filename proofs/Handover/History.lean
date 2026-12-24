@@ -143,14 +143,24 @@ theorem replaceOne_log {g : Nat} : s.log <:+ (s.replaceOne cfg g).log := by
     · exact h.trans replaceFailed_log
   · exact List.suffix_rfl
 
+theorem relieve_log : s.log <:+ (s.relieve cfg).log := by
+  unfold relieve
+  repeat' split
+  · exact List.suffix_rfl
+  · exact List.suffix_rfl
+  · rename_i w _ _ _
+    exact retire_log (s := { s with
+      active := s.active.filter (· ≠ w), standIns := s.standIns.filter (· ≠ w) })
+
 theorem replacerSettled_log {w g : Nat} {ok : Bool} :
-    s.log <:+ (s.replacerSettled w g ok).log := by
-  unfold replacerSettled
+    s.log <:+ (s.replacerSettled cfg w g ok).log := by
+  unfold replacerSettled serveOne
   dsimp only
-  split
-  · split
-    · exact List.suffix_cons _ _
-    · exact retire_log (s := { s with replacing := s.replacing.filter (·.1 ≠ w) })
+  repeat' split
+  · refine List.IsSuffix.trans ?_ relieve_log
+    exact List.suffix_cons _ _
+  · refine List.IsSuffix.trans (l₂ := .standIn w :: s.log) ?_ ?_ <;> exact List.suffix_cons _ _
+  · exact retire_log (s := { s with replacing := s.replacing.filter (·.1 ≠ w) })
   · exact replaceFailed_log (s := { s with replacing := s.replacing.filter (·.1 ≠ w) })
 
 theorem settle_log {w : Nat} {ok : Bool} : s.log <:+ (s.settle cfg w ok).log := by
@@ -181,7 +191,8 @@ theorem step_log {e : Event} : s.log <:+ (s.step cfg e).log := by
       generalize (s.remove w).finishWhenEmpty = s
       split
       · refine (emit_log (o := .crashed w)).trans (?_ : (s.emit (.crashed w)).log <:+ _)
-        split
+        repeat' split
+        · exact List.suffix_rfl
         · exact List.suffix_cons _ _
         · exact replaceOne_log
       · exact settle_log
@@ -197,7 +208,8 @@ theorem step_log {e : Event} : s.log <:+ (s.step cfg e).log := by
         rw [this]
         unfold fire
         split
-        · exact emit_log.trans settle_log
+        · rename_i w _
+          exact (emit_log (s := { s' with starting := s'.starting.filter (· ≠ w) })).trans settle_log
         · exact terminate_log
         · exact List.suffix_cons _ _
         · exact leave_log

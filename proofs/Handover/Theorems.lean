@@ -36,12 +36,22 @@ theorem active_iff_inService (w : Nat) :
 
 /-! ## a. No gap -/
 
-/-- A reload retires a process in service only when a complete set of new processes is in service:
-as many as `workers`, started by this round, all listening and alive, and none of them with a signal
-outside a full stop. -/
+/-- A process in service is retired only when at least `workers` other processes are in service. They
+all listen and are alive, and none of them has a signal outside a full stop. -/
 theorem no_gap {w : Nat} (h : (exec cfg events).log = later ++ .retire w :: earlier)
-    (hw : .serve w ∈ earlier) : ∃ fresh, w ∉ fresh ∧ Complete cfg earlier fresh :=
-  (allowed h).1.2 hw
+    (hw : .serve w ∈ earlier) : ∃ others, w ∉ others ∧ Full cfg earlier others := by
+  obtain ⟨others, hn, hc | hf⟩ := (allowed h).1.2 hw
+  · exact ⟨others, hn, by have := hc.length; omega, hc.nodup, hc.listening, hc.inService, hc.signal⟩
+  · exact ⟨others, hn, hf.2⟩
+
+/-- Except for a stand-in, these processes are exactly `workers`, and the last round of the reload started
+them all. -/
+theorem no_gap_in_reload {w : Nat} (h : (exec cfg events).log = later ++ .retire w :: earlier)
+    (hw : .serve w ∈ earlier) (hs : .standIn w ∉ earlier) :
+    ∃ fresh, w ∉ fresh ∧ Complete cfg earlier fresh := by
+  obtain ⟨others, hn, hc | hf⟩ := (allowed h).1.2 hw
+  · exact ⟨others, hn, hc⟩
+  · exact absurd hf.1 hs
 
 /-- `disconnect()` has two places. It is the first act of `#retire`, that `no_gap` is about. Or it comes
 at the end of a timer that started after the SIGTERM of this process. -/
@@ -114,10 +124,11 @@ theorem stopping_of_signaled {l : List Obs} {w : Nat} (h : LogOk cfg l) (hs : .s
 /-- A failed round of a reload changes nothing for the processes in service. `before`: all that
 happened before the round. `during`: all that happened during the round. A process in service before,
 that did not end by itself, is still in service. It got no `disconnect()` and no signal, except in a full
-stop. -/
+stop. A stand-in is the exception: it can leave during the round, as `no_gap` says. -/
 theorem failed_round_keeps_service {during before : List Obs} {w : Nat} {r : Bool}
     (h : (exec cfg events).log = later ++ .roundFailed r :: (during ++ .roundStart :: before))
-    (hd : .roundStart ∉ during) (hw : InService before w) (ha : ¬ Dead during w) :
+    (hd : .roundStart ∉ during) (hw : InService before w) (ha : ¬ Dead during w)
+    (hst : .standIn w ∉ during ++ .roundStart :: before) :
     InService (during ++ .roundStart :: before) w ∧
       (.disconnect w ∈ during ∨ Signaled during w →
         .stopping ∈ during ++ .roundStart :: before) := by
@@ -192,6 +203,20 @@ theorem sigterm_after_drain {w : Nat}
   · exact absurd ha hn
   · obtain ⟨a, b, rfl⟩ := List.append_of_mem ha
     exact ⟨t, a, b, rfl, (logOk_split hl.2 rfl).1.2⟩
+
+/-- A stand-in does not stay when enough other processes are in service: with a stand-in, at most
+`workers` processes are in service. -/
+theorem stand_ins_leave (cfg : Config) (events : List Event) :
+    (exec cfg events).standIns = [] ∨ (exec cfg events).active.length ≤ cfg.workers :=
+  (few_exec cfg events).few
+
+/-- Without a request to stop, the supervisor stops only after a replacement failed, when no process is in
+service and no process is starting. -/
+theorem gives_up_only_when_empty (h : (exec cfg events).log = later ++ .stopping :: earlier)
+    (hn : ∀ rest, earlier ≠ .ev .stop :: rest) :
+    (∃ rest, earlier = .replaceFailed :: rest) ∧ (∀ w, ¬ InService earlier w) ∧
+      ∀ w, .forked w ∈ earlier → Settled earlier w :=
+  (allowed h).1.resolve_left fun ⟨rest, hr⟩ => hn rest hr
 
 /-- A process gets SIGTERM once, also in a full stop. -/
 theorem one_sigterm {w : Nat} (h : (exec cfg events).log = later ++ .sigterm w :: earlier) :
@@ -272,7 +297,7 @@ theorem no_fork_after_stop {before after : List Event} {w : Nat}
     rw [exec_append]
     rfl
   obtain ⟨_, _, _, hst, g⟩ := stopAll_spec (code := 0)
-    ((inv_exec cfg before).core.emit (o := .ev .stop) trivial trivial)
+    ((inv_exec cfg before).core.emit (o := .ev .stop) trivial trivial) (Or.inl ⟨_, rfl⟩)
   rw [← hstep] at hst g
   obtain ⟨new, hnew⟩ := exec_log (cfg := cfg) (a := before ++ [.stop]) (b := after)
   simp only [List.append_assoc, List.singleton_append] at hnew

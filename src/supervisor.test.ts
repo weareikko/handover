@@ -483,6 +483,91 @@ describe('Supervisor', () => {
     expect(forked[2]?.connected).toBe(true);
   });
 
+  it('does not give up while another replacement starts', async () => {
+    const { supervisor, forked, behavior } = setup({ workers: 2 });
+    const run = supervisor.run();
+    await flush(5000);
+    behavior.next = 'silent';
+    forked[0]!.exit(1);
+    forked[1]!.exit(1);
+    await flush();
+    expect(forked).toHaveLength(4);
+    forked[2]!.exit(1);
+    await flush();
+    forked[3]!.listen();
+    behavior.next = 'listen';
+    await flush(1000);
+    expect(forked).toHaveLength(5);
+    expect(forked[3]?.signals).toEqual([]);
+    expect(forked[4]?.signals).toEqual([]);
+    supervisor.stop();
+    await expect(run).resolves.toBe(0);
+  });
+
+  it('returns 1 when the last of several replacements does not start', async () => {
+    const { supervisor, forked, behavior } = setup({ workers: 2 });
+    const run = supervisor.run();
+    await flush(5000);
+    behavior.next = 'silent';
+    forked[0]!.exit(1);
+    forked[1]!.exit(1);
+    await flush();
+    forked[2]!.exit(1);
+    await flush();
+    forked[3]!.exit(1);
+    await expect(run).resolves.toBe(1);
+  });
+
+  /** The process 1 starts for a crash, then the process 2 of a reload goes in service, and crashes. */
+  async function lateReplacement() {
+    const context = setup();
+    const { supervisor, forked, behavior } = context;
+    void supervisor.run();
+    await flush(5000);
+    behavior.next = 'silent';
+    forked[0]!.exit(1);
+    behavior.next = 'listen';
+    await supervisor.reload();
+    forked[2]!.exit(1);
+    forked[1]!.listen();
+    await flush();
+    return context;
+  }
+
+  it('keeps a late replacement in service until the last version starts again', async () => {
+    const { forked, behavior } = await lateReplacement();
+    expect(forked[1]?.connected).toBe(true);
+    behavior.next = 'crash';
+    await flush(1000);
+    expect(forked).toHaveLength(4);
+    expect(forked[1]?.connected).toBe(true);
+    behavior.next = 'listen';
+    await flush(1000);
+    expect(forked).toHaveLength(5);
+    expect(forked[4]?.connected).toBe(true);
+    expect(forked[1]?.connected).toBe(false);
+    expect(forked[1]?.signals).toEqual([]);
+    await flush(3000);
+    expect(forked[1]?.signals).toEqual(['SIGTERM']);
+  });
+
+  it('starts one process for a late replacement that stops', async () => {
+    const { forked } = await lateReplacement();
+    forked[1]!.exit(1);
+    await flush(10_000);
+    expect(forked).toHaveLength(4);
+    expect(forked[3]?.connected).toBe(true);
+  });
+
+  it('retires a late replacement at the next reload', async () => {
+    const { supervisor, forked } = await lateReplacement();
+    await supervisor.reload();
+    expect(forked[1]?.connected).toBe(false);
+    await flush(10_000);
+    expect(forked).toHaveLength(4);
+    expect(forked[3]?.connected).toBe(true);
+  });
+
   it('stops while it replaces a process', async () => {
     const { supervisor, forked, behavior } = setup();
     const run = supervisor.run();
