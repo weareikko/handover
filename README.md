@@ -88,7 +88,7 @@ What to know:
 handover reload --pidfile <file> [--timeout <seconds>]
 ```
 
-It sends `SIGHUP`, then waits for the result. The exit code is `0` when the new version is in service, and `1` when it did not start or gave no result in time (60 seconds by default). An old PID file is safe: `handover` sends no signal to a process that is not the one that wrote it.
+It sends `SIGHUP`, then waits for the result. The exit code is `0` when the new version is in service, and `1` when it did not start or gave no result in time (60 seconds by default). When several reloads are asked at the same time, the first new version can start and the last one fail: the exit code is `1`, and the message says that a version that started during the reload is in service. An old PID file is safe: `handover` sends no signal to a process that is not the one that wrote it.
 
 ## Deploy with releases
 
@@ -118,7 +118,7 @@ handover activate "/srv/app/releases/$VERSION" \
 
 1. It points the link to the release, in one step.
 2. It reloads the app. When the app does not run (first deploy, crash), it runs the `--restart` command and waits until the app is ready.
-3. When the release does not start, it puts the link back to the previous release, and exits with the code `1`. The previous version is still in service, or `handover` starts it again. On a first deploy, it removes the link.
+3. When the release does not start, it puts the link back to the previous release, and exits with the code `1`. The previous version is still in service, or `handover` reloads it or starts it again. On a first deploy, it removes the link.
 4. When the release is in service, it deletes the old ones, and exits with the code `0`.
 
 To go back to an older release, activate it again: it is the same command.
@@ -242,7 +242,7 @@ npx skills sync
 The order of the operations in a reload is easy to break. [Lean 4](https://lean-lang.org) checks proofs about a model of `src/supervisor.ts`, in [`proofs/`](proofs/). They hold for every number of processes and every sequence of events:
 
 - **No gap:** a reload retires a process in service only when all the new processes listen and are alive.
-- **Safe failure:** a round of a reload that fails retires no process in service. When several requests come during one reload, a first round can succeed and the last one fail: the reload then reports a failure, and the processes of the first round are in service.
+- **Safe failure:** a round of a reload that fails retires no process in service. When several requests come during one reload, a first round can succeed and the last one fail: the reload then reports a failure, and says that a version that started during the reload is in service. Without these words, only processes from before the reload are in service.
 - **Order:** outside a full stop, a process leaves the distribution of the connections first, and gets `SIGTERM` only after the drain time. It is true for the old processes, and for the new ones that listened in a start that fails.
 - **The last code wins:** a reload reports a success only when the processes in service were all started after the last request.
 - **Clean stop:** after a stop, no process starts, and `handover` ends only when no process is alive.

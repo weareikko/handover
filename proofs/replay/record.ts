@@ -65,6 +65,11 @@ function effectOf(message: string, idOf: (pid: string) => number | undefined): s
   if (message.startsWith('Reload failed, the previous version stays in service: ')) {
     return 'round failed';
   }
+  if (
+    message.startsWith('Reload failed, a version that started during this reload is in service: ')
+  ) {
+    return 'round failed replaced';
+  }
   if (message.startsWith('The new process did not start: ')) return 'replace failed';
   if (message.startsWith('The app did not start: ')) return 'start failed';
   const [, pid = '', rest = ''] = /^Process (\d+)(.*)$/.exec(message) ?? [];
@@ -136,7 +141,8 @@ export async function record(seed: number): Promise<Trace> {
       ready = true;
       add('ready');
     },
-    onReload: ({ ok }) => add(ok ? 'reload ok' : 'reload failed'),
+    onReload: ({ ok, replaced }) =>
+      add(`${ok ? 'reload ok' : 'reload failed'}${replaced ? ' replaced' : ''}`),
   });
 
   const step = async (event: string, act: () => void): Promise<void> => {

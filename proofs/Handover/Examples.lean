@@ -27,7 +27,7 @@ def reloaded : List Event :=
   started ++ [.request, .listening 2, .listening 3, .fire 4, .fire 7, .exit 0 false]
 
 theorem reload_succeeds :
-    .onReload true ∈ (exec two reloaded).log ∧ .disconnect 0 ∈ (exec two reloaded).log ∧
+    .onReload true false ∈ (exec two reloaded).log ∧ .disconnect 0 ∈ (exec two reloaded).log ∧
       .sigterm 0 ∈ (exec two reloaded).log ∧ .sigkill 0 ∈ (exec two reloaded).log ∧
       (exec two reloaded).active = [2, 3] := by
   decide
@@ -36,7 +36,7 @@ theorem reload_succeeds :
 def failed : List Event := started ++ [.request, .exit 2 false]
 
 theorem reload_fails :
-    .onReload false ∈ (exec two failed).log ∧ .roundFailed ∈ (exec two failed).log ∧
+    .onReload false false ∈ (exec two failed).log ∧ .roundFailed false ∈ (exec two failed).log ∧
       (exec two failed).active = [0, 1] := by
   decide
 
@@ -71,11 +71,10 @@ theorem stop_disconnects :
 def coalesced : List Event :=
   started ++ [.request, .request, .listening 2, .listening 3, .exit 4 false]
 
-/-- The reload reports a failure, but the processes 0 and 1 are retired: the first round replaced
-them. So "a reload that reports a failure retires no process" is false. The true property is about
+/-- The reload reports a failure, with `replaced`: the first round replaced the processes 0 and 1. So "a reload that reports a failure retires no process" is false. The true property is about
 each round: `failed_round_keeps_service`. -/
 theorem failure_after_success :
-    .onReload false ∈ (exec two coalesced).log ∧ .onReload true ∉ (exec two coalesced).log ∧
+    .onReload false true ∈ (exec two coalesced).log ∧ .onReload true false ∉ (exec two coalesced).log ∧
       .retire 0 ∈ (exec two coalesced).log ∧ .retire 1 ∈ (exec two coalesced).log ∧
       (exec two coalesced).active = [2, 3] := by
   decide

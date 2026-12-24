@@ -71,17 +71,20 @@ inductive Obs where
   | sigkill (w : Nat)
   | armed (t : Nat) (p : Purpose)
   | onReady
-  | onReload (ok : Bool)
+  /-- The result of a reload. `replaced`: after a failure, a process in service started during the reload. -/
+  | onReload (ok replaced : Bool)
   /-- `run()` resolves. -/
   | ended (code : Nat)
   -- Messages of the log of the real code. The replay compares them too.
   | roundOk
-  | roundFailed
+  | roundFailed (replaced : Bool)
   | crashed (w : Nat)
   | replaceFailed
   | startFailed
   | childLog (w : Nat)
   -- Marks for the theorems. The real code shows nothing at these points.
+  /-- A reload starts, with its first round. -/
+  | reloadStart
   /-- One round of a reload starts. -/
   | roundStart
   /-- The process enters `#active`: it is in service. -/
@@ -122,6 +125,8 @@ structure State where
   reloading : Bool := false
   pending : Bool := false
   stopping : Bool := false
+  /-- `before` in `reload`: the processes in service at its start. -/
+  before : List Nat := []
   /-- Set when no process starts any more: `run()` ends with the last process. -/
   exitCode : Option Nat := none
   ended : Bool := false
@@ -186,20 +191,27 @@ def fork (cfg : Config) (s : State) : State × Option Nat :=
       ((s.emit (.forked w)).arm (.start w), some w)
 
 /-- The end of the loop of `reload`. -/
-def finishReload (ok : Bool) (s : State) : State :=
+def finishReload (ok replaced : Bool) (s : State) : State :=
   let s := { s with reloading := false }
-  if s.stopping then s else s.emit (.onReload ok)
+  if s.stopping then s else s.emit (.onReload ok replaced)
+
+/-- `replaced` in `#replaceAll`. -/
+def replaced (s : State) : Bool := s.active.any (· ∉ s.before)
 
 /-- One turn of the loop of `reload`: `#replaceAll`, up to its first wait. When the first `fork`
 throws, `#pending` is false: the loop ends. -/
 def beginRound (cfg : Config) (s : State) : State :=
   match fork cfg ({ s with pending := false, reloading := true }.emit .roundStart) with
   | (s, some w) => { s with main := .starting [] w }
-  | (s, none) => (s.emit .roundFailed).finishReload false
+  | (s, none) => (s.emit (.roundFailed s.replaced)).finishReload false s.replaced
+
+/-- The start of `reload`, up to its first wait. -/
+def beginReload (cfg : Config) (s : State) : State :=
+  ({ s with before := s.active }.emit .reloadStart).beginRound cfg
 
 /-- The condition of the loop of `reload`, after a round. -/
-def nextRound (cfg : Config) (ok : Bool) (s : State) : State :=
-  if s.pending ∧ s.stopping = false then s.beginRound cfg else s.finishReload ok
+def nextRound (cfg : Config) (ok replaced : Bool) (s : State) : State :=
+  if s.pending ∧ s.stopping = false then s.beginRound cfg else s.finishReload ok replaced
 
 /-- `#active = ...`. -/
 def putInService (ws : List Nat) (s : State) : State :=
@@ -208,7 +220,7 @@ def putInService (ws : List Nat) (s : State) : State :=
 /-- `#startAll` throws: its `catch`, then the `catch` of `#replaceAll` or of `run`. -/
 def startAllFailed (cfg : Config) (batch : List Nat) (s : State) : State :=
   let s := if s.stopping then s else s.retireAll batch
-  if s.ready then (s.emit .roundFailed).nextRound cfg false
+  if s.ready then (s.emit (.roundFailed s.replaced)).nextRound cfg false s.replaced
   else if s.stopping then s
   else s.startFailed
 
@@ -217,13 +229,13 @@ def startAllDone (cfg : Config) (batch : List Nat) (s : State) : State :=
   if s.ready then
     let previous := s.active
     let s := { s.putInService batch with generation := s.generation + 1 }
-    ((s.retireAll previous).emit .roundOk).nextRound cfg true
+    ((s.retireAll previous).emit .roundOk).nextRound cfg true false
   else
     let s := s.putInService batch
     if s.stopping then s
     else
       let s := { s with ready := true }.emit .onReady
-      if s.pending then s.beginRound cfg else s
+      if s.pending then s.beginReload cfg else s
 
 /-- `#startAll` continues after the wait for `w`. -/
 def mainSettled (cfg : Config) (batch : List Nat) (w : Nat) (ok : Bool) (s : State) : State :=
@@ -280,7 +292,7 @@ def reload (cfg : Config) (s : State) : State :=
   if s.stopping then s
   else
     let s := { s with pending := true }
-    if s.reloading ∨ s.ready = false then s else s.beginRound cfg
+    if s.reloading ∨ s.ready = false then s else s.beginReload cfg
 
 def isPossible (s : State) : Event → Bool
   | .request | .stop => true

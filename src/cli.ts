@@ -13,7 +13,7 @@ ${__PKG_NAME__} ${__PKG_VERSION__}: run a Node.js server, and reload it with no 
 Commands:
   start                      Run the app (default). SIGHUP reloads it, SIGTERM stops it.
   reload                     Reload a running app and wait for the result. Exit code 1 when the
-                             new version does not start: the previous one stays in service.
+                             new version does not start: the message says what is in service.
   activate                   Point the link to a release, then reload the app, or start it when it
                              does not run. Exit code 1 when the release does not start: the
                              previous one is back in service.

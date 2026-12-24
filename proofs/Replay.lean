@@ -28,15 +28,16 @@ def Handover.Obs.show : Obs → Option String
   | .sigkill w => s!"SIGKILL {w}"
   | .armed t p => s!"arm {t} {p.show}"
   | .onReady => "ready"
-  | .onReload ok => if ok then "reload ok" else "reload failed"
+  | .onReload ok replaced =>
+    (if ok then "reload ok" else "reload failed") ++ (if replaced then " replaced" else "")
   | .ended code => s!"end {code}"
   | .roundOk => "round ok"
-  | .roundFailed => "round failed"
+  | .roundFailed replaced => if replaced then "round failed replaced" else "round failed"
   | .crashed w => s!"crashed {w}"
   | .replaceFailed => "replace failed"
   | .startFailed => "start failed"
   | .childLog w => s!"error {w}"
-  | .ev _ | .roundStart | .serve _ | .retire _ | .stopping => none
+  | .ev _ | .reloadStart | .roundStart | .serve _ | .retire _ | .stopping => none
 
 def parseEvent (text : String) : Option Event :=
   match text.splitOn " " with
