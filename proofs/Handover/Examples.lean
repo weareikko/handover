@@ -1,0 +1,74 @@
+import Handover.Model
+
+/-!
+# Examples
+
+They reach each case of the theorems: no theorem is true only because its case never happens. Lean
+runs the model for each one.
+-/
+
+namespace Handover.Examples
+
+open State
+
+/-- Two processes, and `fork` never throws. -/
+def two : Config := ⟨2, by decide, fun _ => false⟩
+
+/-- The processes 0 and 1 start and listen. -/
+def started : List Event := [.listening 0, .listening 1]
+
+theorem start_is_ready :
+    .onReady ∈ (exec two started).log ∧ (exec two started).active = [0, 1] := by
+  decide
+
+/-- A reload that succeeds, then the drain timer (4) of the process 0, and the stop timer (7) that comes after its
+SIGTERM. -/
+def reloaded : List Event :=
+  started ++ [.request, .listening 2, .listening 3, .fire 4, .fire 7, .exit 0 false]
+
+theorem reload_succeeds :
+    .onReload true ∈ (exec two reloaded).log ∧ .disconnect 0 ∈ (exec two reloaded).log ∧
+      .sigterm 0 ∈ (exec two reloaded).log ∧ .sigkill 0 ∈ (exec two reloaded).log ∧
+      (exec two reloaded).active = [2, 3] := by
+  decide
+
+/-- The first new process stops before it listens. -/
+def failed : List Event := started ++ [.request, .exit 2 false]
+
+theorem reload_fails :
+    .onReload false ∈ (exec two failed).log ∧ .roundFailed ∈ (exec two failed).log ∧
+      (exec two failed).active = [0, 1] := by
+  decide
+
+/-- The second new process stops: the first one gets SIGTERM at once, with no drain timer. -/
+def halfFailed : List Event := started ++ [.request, .listening 2, .exit 3 false]
+
+theorem failed_start_terminates :
+    .sigterm 2 ∈ (exec two halfFailed).log ∧ .retire 2 ∉ (exec two halfFailed).log ∧
+      .stopping ∉ (exec two halfFailed).log := by
+  decide
+
+theorem stop_ends :
+    .ended 0 ∈ (exec two (started ++ [.stop, .exit 0 false, .exit 1 false])).log := by
+  decide
+
+/-- In a stop, `disconnect()` comes after SIGTERM, at the end of a timer (2). -/
+theorem stop_disconnects :
+    ∃ earlier, (exec two (started ++ [.stop, .fire 2])).log = .disconnect 0 :: earlier ∧
+      .sigterm 0 ∈ earlier :=
+  ⟨_, rfl, by decide⟩
+
+/-- A second request comes during the first round. The first round succeeds, the second one fails. -/
+def coalesced : List Event :=
+  started ++ [.request, .request, .listening 2, .listening 3, .exit 4 false]
+
+/-- The reload reports a failure, but the processes 0 and 1 are retired: the first round replaced
+them. So "a reload that reports a failure retires no process" is false. The true property is about
+each round: `failed_round_keeps_service`. -/
+theorem failure_after_success :
+    .onReload false ∈ (exec two coalesced).log ∧ .onReload true ∉ (exec two coalesced).log ∧
+      .retire 0 ∈ (exec two coalesced).log ∧ .retire 1 ∈ (exec two coalesced).log ∧
+      (exec two coalesced).active = [2, 3] := by
+  decide
+
+end Handover.Examples

@@ -237,6 +237,22 @@ Or link the skills of your dependencies into your project, so that the skill mat
 npx skills sync
 ```
 
+## Proofs
+
+The order of the operations in a reload is easy to break. [Lean 4](https://lean-lang.org) checks proofs about a model of `src/supervisor.ts`, in [`proofs/`](proofs/). They hold for every number of processes and every sequence of events:
+
+- **No gap:** a reload retires a process in service only when all the new processes listen and are alive.
+- **Safe failure:** a round of a reload that fails retires no process in service. When several requests come during one reload, a first round can succeed and the last one fail: the reload then reports a failure, and the processes of the first round are in service.
+- **Order:** outside a full stop, a process that was in service leaves the distribution of the connections first, and gets `SIGTERM` only after the drain time. The new processes of a failed start get `SIGTERM` at once: they were never in service.
+- **The last code wins:** a reload reports a success only when the processes in service were all started after the last request.
+- **Clean stop:** after a stop, no process starts, and `handover` ends only when no process is alive.
+
+The proofs are about the model, not about the TypeScript code. A replay limits the difference: it sends thousands of random sequences of events to the real supervisor, with fake processes and fake timers, and the model must give the same effects in the same order.
+
+The proofs assume that Node.js and the kernel work as the model describes: [`Model.lean`](proofs/Handover/Model.lean) has the list. They do not prove that a start, a reload or a stop ends. They do not prove "no lost request" as a whole: only the tests with real connections check it.
+
+`npm run proofs` checks the proofs and the replay. It needs Docker. `HANDOVER_SEED` changes the first seed and `HANDOVER_TRACE_COUNT` the number of sequences.
+
 ## Contributing
 
 Each pull request adds a [changelog fragment](https://github.com/weareikko/changelog) in `.changelog/`. Each merge into `main` releases what the fragments describe. `npm run check` runs all the checks, except the tests of the frameworks.
