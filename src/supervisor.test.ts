@@ -118,6 +118,19 @@ describe('Supervisor', () => {
     expect(forked[0]?.signals).toContain('SIGKILL');
   });
 
+  it('is not ready when it stops just after the last process listens', async () => {
+    const { supervisor, forked, behavior, onReady } = setup();
+    behavior.next = 'silent';
+    const run = supervisor.run();
+    forked[0]!.obedient = false;
+    forked[0]!.listen();
+    supervisor.stop();
+    await flush(2000);
+    await expect(run).resolves.toBe(0);
+    expect(onReady).not.toHaveBeenCalled();
+    expect(forked[0]?.signals).toEqual(['SIGTERM', 'SIGKILL']);
+  });
+
   it('puts the new process in service before it retires the old one', async () => {
     const { supervisor, forked, onReload } = setup();
     const run = supervisor.run();
@@ -157,6 +170,34 @@ describe('Supervisor', () => {
     forked[0]!.exit(0);
     await expect(run).resolves.toBe(0);
     expect(forked[0]?.signals).toEqual(['SIGTERM']);
+  });
+
+  it('still stops an old process that has already left the cluster', async () => {
+    const { supervisor, forked } = setup();
+    void supervisor.run();
+    await flush();
+    forked[0]!.connected = false;
+    const disconnect = vi.spyOn(forked[0]!, 'disconnect');
+    await supervisor.reload();
+    await flush(3000);
+    expect(disconnect).not.toHaveBeenCalled();
+    expect(forked[0]?.signals).toEqual(['SIGTERM']);
+  });
+
+  it('waits for an old process that finishes its requests when it stops', async () => {
+    const { supervisor, forked } = setup();
+    const run = supervisor.run();
+    const ended = vi.fn<() => void>();
+    void run.then(ended);
+    await flush();
+    forked[0]!.obedient = false;
+    await supervisor.reload();
+    supervisor.stop();
+    await flush(1000);
+    expect(forked.map((worker) => worker.signals)).toEqual([['SIGTERM'], ['SIGTERM']]);
+    expect(ended).not.toHaveBeenCalled();
+    forked[0]!.exit(0);
+    await expect(run).resolves.toBe(0);
   });
 
   it('kills an old process that ignores SIGTERM', async () => {
@@ -209,6 +250,20 @@ describe('Supervisor', () => {
     await first;
     expect(forked).toHaveLength(3);
     expect(onReload).toHaveBeenCalledOnce();
+  });
+
+  it('gives only the last result when a broken version is replaced during its reload', async () => {
+    const { supervisor, forked, behavior, onReload } = setup();
+    void supervisor.run();
+    await flush();
+    behavior.next = 'crash';
+    const reload = supervisor.reload();
+    behavior.next = 'listen';
+    await supervisor.reload();
+    await reload;
+    expect(forked).toHaveLength(3);
+    expect(onReload.mock.calls).toEqual([[{ ok: true }]]);
+    expect(forked[0]?.connected).toBe(false);
   });
 
   it('reloads after the start when the reload came too early', async () => {
@@ -264,6 +319,26 @@ describe('Supervisor', () => {
     behavior.next = 'crash';
     forked[0]!.exit(1);
     await expect(run).resolves.toBe(1);
+  });
+
+  it('does not give up while a reload can still replace the last process', async () => {
+    const { supervisor, forked, behavior, onReload } = setup();
+    const run = supervisor.run();
+    await flush(5000);
+    behavior.next = 'silent';
+    const reload = supervisor.reload();
+    behavior.next = 'crash';
+    forked[0]!.exit(1);
+    await flush();
+    expect(forked).toHaveLength(3);
+    forked[1]!.listen();
+    await reload;
+    await flush(2000);
+    expect(onReload).toHaveBeenCalledWith({ ok: true });
+    expect(forked).toHaveLength(3);
+    expect(forked[1]?.signals).toEqual([]);
+    supervisor.stop();
+    await expect(run).resolves.toBe(0);
   });
 
   it('tries again while other processes serve the app', async () => {

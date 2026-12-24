@@ -93,6 +93,17 @@ describe('start', () => {
     other.kill();
   });
 
+  it('writes no PID when the app does not start', async () => {
+    const { config, signals, runtime } = setup();
+    const fork = () => {
+      expect(existsSync(config.pidfile!)).toBe(false);
+      throw new Error('no binary');
+    };
+    await expect(start(config, { ...runtime, fork })).resolves.toBe(1);
+    expect(existsSync(config.pidfile!)).toBe(false);
+    expect(signals.eventNames()).toEqual([]);
+  });
+
   it('runs without a PID file and an environment file', async () => {
     const { config, signals, setupPrimary, runtime } = setup({
       pidfile: undefined,
@@ -132,6 +143,18 @@ describe('start', () => {
     expect(process.execPath).toBe(execPath);
     expect(() => runtime.fork(`${node}-missing`)).toThrow(/the Node\.js binary cannot run: ENOENT/);
     expect(fork).toHaveBeenCalledOnce();
+    vi.restoreAllMocks();
+  });
+
+  it('puts the current Node.js binary back when the fork fails', () => {
+    const { execPath } = process;
+    const node = join(makeDirectory(), 'node');
+    symlinkSync(execPath, node);
+    vi.spyOn(cluster, 'fork').mockImplementation(() => {
+      throw new Error('no memory');
+    });
+    expect(() => defaultStartRuntime(() => {}).fork(node)).toThrow('no memory');
+    expect(process.execPath).toBe(execPath);
     vi.restoreAllMocks();
   });
 

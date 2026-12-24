@@ -10,6 +10,7 @@
 - Full local check: `npm run check` (lint, format, types, tests)
 - Tests: `npm test` (builds first: the integration tests run `bin/handover.js` from `dist/`)
 - Coverage: `npm run test:ci`
+- Installed package: `npm run test:package` (packs, installs in an empty project, starts, reloads, stops)
 - Build: `npm run build`
 - Real frameworks: `npm run test:frameworks -- <name>` (`frameworks/run.js`, installs the app; its own workflow, `frameworks.yml`)
 - Landing page: `npm run site:dev`, `npm run site:build` (to `site/dist/`)
@@ -41,7 +42,7 @@
 ## Testing guidance
 
 - Colocated tests: `foo.ts` → `foo.test.ts`. Coverage thresholds are 100% (98% branches).
-- Unit tests use `FakeWorker` and fake timers. `*integration.test.ts` use real processes and connections, and accept no request error; `src/test-site.ts` builds their releases. The test that changes the version of Node.js runs only when `HANDOVER_OTHER_NODE` is the path of a second Node.js binary: CI sets it.
+- Unit tests use `FakeWorker` and fake timers. `*integration.test.ts` use real processes and connections, and accept no request error; `src/test-site.ts` builds their releases. In `src/integration.test.ts`, the clients check each answer, and a control test shows that they find the errors of a plain restart; with `GITHUB_STEP_SUMMARY`, it writes the measured numbers. The test that changes the version of Node.js runs only when `HANDOVER_OTHER_NODE` is the path of a second Node.js binary: CI sets it.
 
 ## Release and repository notes
 

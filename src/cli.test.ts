@@ -37,10 +37,17 @@ describe('main', () => {
     expect(runtime.stderr).toHaveBeenCalledWith('[handover] hello');
   });
 
+  it('returns the exit code of the app, for the process manager', async () => {
+    const runtime = setup();
+    runtime.start.mockResolvedValue(1);
+    await expect(main(['app.js'], runtime)).resolves.toBe(1);
+  });
+
   it('reloads the app', async () => {
     const runtime = setup();
     await expect(main(['reload', '--pidfile', 'app.pid'], runtime)).resolves.toBe(0);
     expect(runtime.requestReload).toHaveBeenCalledWith('/app/app.pid', 60_000);
+    expect(runtime.stdout).toHaveBeenCalledWith('The new version is in service.');
   });
 
   it('activates a release', async () => {

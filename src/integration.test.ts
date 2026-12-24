@@ -2,6 +2,7 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
+  appendFileSync,
   cpSync,
   mkdirSync,
   readFileSync,
@@ -10,42 +11,97 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { request } from 'node:http';
-import { type AddressInfo, createServer } from 'node:net';
+import { createServer, request } from 'node:http';
 import { join } from 'node:path';
+import { text as readText } from 'node:stream/consumers';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BIN, freePort } from './test-site.js';
 import { makeDirectory } from './test-utils.js';
 
 const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
-const BIN = join(PACKAGE, 'bin/handover.js');
 
 /** A second version of Node.js, for the tests of `--node`. CI sets it. */
 const OTHER_NODE = process.env.HANDOVER_OTHER_NODE;
 
+/**
+ * Answers with its version, and with the body of the request. `/slow` answers in
+ * two parts. It fails when the test process is gone, and `handover` then stops:
+ * an interrupted run leaves no process.
+ */
 const APP = `
+import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+const checkTest = () => process.kill(Number(process.env.APP_TEST), 0);
+checkTest();
+appendFileSync(process.env.APP_PIDS, process.pid + '\\n');
 const server = createServer((request, response) => {
-  request.resume();
+  let body = '';
+  request.on('data', (chunk) => (body += chunk));
   request.on('end', () => {
-    const text = [VERSION, process.env.APP_COLOR, process.pid, process.version].join(' ');
-    setTimeout(() => response.end(text), request.url === '/slow' ? 1500 : 0);
+    const text = [VERSION, process.env.APP_COLOR, process.pid, process.version, body].join(' ');
+    if (request.url !== '/slow') return response.end(text);
+    response.write(text.slice(0, 5));
+    setTimeout(() => response.end(text.slice(5)), 1500);
   });
 }).listen(Number(process.argv[2]), '127.0.0.1');
 process.on('SIGTERM', () => server.close(() => process.exit(0)));
 // Like a database pool: the process does not leave by itself.
-setInterval(() => {}, 1000);
+setInterval(checkTest, 1000);
 `;
+
+const BROKEN = "throw new Error('broken')";
+
+interface Release {
+  name: string;
+  color: string;
+  /** The version of Node.js that runs it. */
+  version: string;
+}
+
+interface Result {
+  requests: number;
+  errors: string[];
+}
 
 let directory: string;
 let port: number;
 let app: ChildProcess;
+/** Every release of the test, oldest first. */
+let releases: Release[];
+/** The index of the release that the last start or successful reload put in service. */
+let inService: number;
+let sent = 0;
+let clients: { stop: () => Promise<Result> } | undefined;
 
-function run(bin: string, ...more: string[]): Promise<void> {
+const environment = (): NodeJS.ProcessEnv => ({
+  ...process.env,
+  APP_PIDS: join(directory, 'pids'),
+  APP_TEST: String(process.pid),
+});
+
+/** The process IDs of the app, in the order of their start. */
+const startedPids = (): number[] =>
+  readFileSync(join(directory, 'pids'), 'utf8').trim().split('\n').map(Number);
+
+function isRunning(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
+async function run(bin: string, ...more: string[]): Promise<void> {
   const options = ['--cwd', 'current', '--pidfile', 'app.pid', '--dotenv', '.env'];
   options.push('--drain-timeout', '3', ...more, '--', String(port));
-  app = spawn(process.execPath, [bin, 'app.mjs', ...options], { cwd: directory });
-  return vi.waitFor(() => void readFileSync(join(directory, 'app.pid')), { timeout: 10_000 });
+  app = spawn(process.execPath, [bin, 'app.mjs', ...options], {
+    cwd: directory,
+    env: environment(),
+  });
+  await vi.waitFor(() => readFileSync(join(directory, 'app.pid')), { timeout: 10_000 });
+  inService = releases.length - 1;
 }
 
 async function stop(): Promise<void> {
@@ -56,8 +112,9 @@ async function stop(): Promise<void> {
 
 function release(
   name: string,
-  { source = APP, color = 'blue', node = process.execPath } = {},
+  { source = APP, color = 'blue', node = process.execPath, version = process.version } = {},
 ): void {
+  releases.push({ name, color, version });
   const path = join(directory, 'releases', name);
   mkdirSync(path, { recursive: true });
   writeFileSync(join(path, 'app.mjs'), source.replace('VERSION', JSON.stringify(name)));
@@ -67,71 +124,111 @@ function release(
   renameSync(join(directory, 'next'), join(directory, 'current'));
 }
 
-function get(path = '/'): Promise<string> {
-  const { promise, resolve, reject } = Promise.withResolvers<string>();
+function send(path: string, body: string): Promise<{ status?: number; text: string }> {
+  const { promise, resolve, reject } = Promise.withResolvers<{ status?: number; text: string }>();
   const call = request(
     { host: '127.0.0.1', port, path, method: 'POST', agent: false, timeout: 5000 },
     (response) => {
-      let text = '';
-      response.on('data', (chunk) => (text += String(chunk)));
-      response.on('end', () => resolve(text));
+      // It rejects when the connection ends before the end of the answer.
+      readText(response).then((text) => resolve({ status: response.statusCode, text }), reject);
     },
   );
   call.on('timeout', () => call.destroy(new Error('no answer')));
   call.on('error', reject);
-  call.end('body');
+  call.end(body);
   return promise;
 }
 
+/**
+ * Send one request on a new connection. It accepts only a complete answer, from
+ * the release in service when the request starts, or from a later one: a reload
+ * can finish while the request is on its way.
+ */
+async function get(path = '/'): Promise<string> {
+  const oldest = inService;
+  sent += 1;
+  const body = `request-${sent}`;
+  const { status, text } = await send(path, body);
+  if (status !== 200) throw new Error(`status ${status}`);
+  const [name, , pid] = text.split(' ');
+  const index = releases.findIndex((item) => item.name === name);
+  const { color, version } = releases[index] ?? {};
+  if (!Number(pid) || text !== [name, color, pid, version, body].join(' ')) {
+    throw new Error(`wrong answer "${text}"`);
+  }
+  if (index < oldest) throw new Error(`${name} answers after ${releases[oldest]?.name}`);
+  return text;
+}
+
+/** Run `handover reload`. After a success, `get()` refuses the previous releases. */
 async function reload(): Promise<number> {
+  const newest = releases.length - 1;
   const child = spawn(process.execPath, [BIN, 'reload', '--pidfile', join(directory, 'app.pid')]);
   const [code] = (await once(child, 'exit')) as [number];
+  if (code === 0) inService = newest;
   return code;
 }
 
-/** Clients that send requests until `stop()`, which gives the errors and the number of answers. */
-function load(): { stop: () => Promise<{ ok: number; errors: string[] }> } {
-  let ok = 0;
+/** 18 clients that send requests until `stop()`, which gives the errors and the number of requests. */
+function load(): { stop: () => Promise<Result> } {
+  let requests = 0;
   const errors: string[] = [];
   let running = true;
   const client = async (path: string): Promise<void> => {
+    /* oxlint-disable no-await-in-loop -- one connection at a time */
     // oxlint-disable-next-line no-unmodified-loop-condition -- changed below
     while (running) {
-      // oxlint-disable-next-line no-await-in-loop -- one connection at a time
-      await get(path).then(
-        () => (ok += 1),
-        (error: Error) => errors.push(`${path} ${error.message}`),
-      );
+      requests += 1;
+      try {
+        await get(path);
+      } catch (error) {
+        errors.push(`${path} ${(error as Error).message}`);
+        // A refused connection fails at once: do not count thousands of them.
+        await sleep(10);
+      }
     }
+    /* oxlint-enable no-await-in-loop */
   };
-  const clients = ['/slow', '/slow', ...Array.from({ length: 16 }, () => '/')].map(client);
-  return {
+  const all = ['/slow', '/slow', ...Array.from({ length: 16 }, () => '/')].map(client);
+  clients = {
     stop: async () => {
       running = false;
-      await Promise.all(clients);
-      return { ok, errors };
+      await Promise.all(all);
+      return { requests, errors };
     },
   };
+  return clients;
 }
 
-async function freePort(): Promise<number> {
-  const server = createServer().listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const { port: free } = server.address() as AddressInfo;
-  server.close();
-  return free;
+/** The measured numbers, for the summary of GitHub Actions. */
+const evidence: string[] = [];
+
+function record(scenario: string, events: string, { requests, errors }: Result): void {
+  evidence.push(`| ${scenario} | ${events} | ${requests} | ${errors.length} |`);
 }
 
 beforeEach(async () => {
   directory = makeDirectory();
   port = await freePort();
+  releases = [];
   release('v1');
   await run(BIN);
 });
 
 afterEach(async () => {
+  // A test that fails leaves its clients.
+  await clients?.stop();
+  clients = undefined;
   await stop();
   rmSync(directory, { recursive: true, force: true });
+});
+
+afterAll(() => {
+  const summary = process.env.GITHUB_STEP_SUMMARY;
+  if (!summary || evidence.length === 0) return;
+  const title = `### Requests during reloads, Node.js ${process.version}`;
+  const header = '| Scenario | Events | Requests | Errors |\n| --- | --- | ---: | ---: |';
+  appendFileSync(summary, `${title}\n\n${header}\n${evidence.join('\n')}\n\n`);
 });
 
 describe('handover', () => {
@@ -160,7 +257,7 @@ describe('handover', () => {
   });
 
   it('keeps the old version when the new one does not start', async () => {
-    release('v2', { source: "throw new Error('broken')" });
+    release('v2', { source: BROKEN });
     await expect(reload()).resolves.toBe(1);
     await expect(get()).resolves.toMatch(/^v1 /);
   });
@@ -172,15 +269,105 @@ describe('handover', () => {
     expect(text).not.toContain(String(pid));
   });
 
-  it('loses no request during reloads', async () => {
-    const clients = load();
-    for (let round = 0; round < 15; round += 1) {
-      // oxlint-disable-next-line no-await-in-loop -- one reload at a time
+  it('refuses an answer that is late, cut, wrong or from an old release', async () => {
+    await stop();
+    release('v2');
+    const answer = (name: string, body: string) =>
+      `${name} blue ${process.pid} ${process.version} ${body}`;
+    const server = createServer(async (incoming, response) => {
+      const body = await readText(incoming);
+      const text = answer('v2', body);
+      if (incoming.url === '/right') response.end(text);
+      if (incoming.url === '/status') response.writeHead(502).end(text);
+      if (incoming.url === '/short') response.end(text.slice(0, -1));
+      if (incoming.url === '/old') response.end(answer('v1', body));
+      if (incoming.url === '/stalled') response.write(text);
+      if (incoming.url === '/cut') response.write(text, () => response.destroy());
+    }).listen(port, '127.0.0.1');
+    await once(server, 'listening');
+    inService = 1;
+    await Promise.all([
+      expect(get('/right')).resolves.toMatch(/^v2 /),
+      expect(get('/status')).rejects.toThrow('status 502'),
+      expect(get('/short')).rejects.toThrow('wrong answer'),
+      expect(get('/old')).rejects.toThrow('v1 answers after v2'),
+      expect(get('/cut')).rejects.toThrow('aborted'),
+      expect(get('/silent')).rejects.toThrow('no answer'),
+      expect(get('/stalled')).rejects.toThrow('no answer'),
+    ]);
+    server.closeAllConnections();
+    server.close();
+  });
+
+  it('finds lost requests when the app restarts without handover', async () => {
+    await stop();
+    const startAlone = async (): Promise<void> => {
+      app = spawn(process.execPath, ['app.mjs', String(port)], {
+        cwd: join(directory, 'current'),
+        env: { ...environment(), APP_COLOR: 'blue' },
+      });
+      await vi.waitFor(() => get(), { timeout: 10_000 });
+    };
+    await startAlone();
+    const running = load();
+    await sleep(500);
+    await stop();
+    await startAlone();
+    const result = await running.stop();
+    record('Control: stop, then start, without handover', '1 restart', result);
+    expect(result.errors.length).toBeGreaterThan(0);
+    expect(result.requests).toBeGreaterThan(result.errors.length);
+    // The app lost these requests: the clients did not refuse a good answer.
+    const lost = /ECONNREFUSED|ECONNRESET|socket hang up/;
+    expect(result.errors.filter((error) => !lost.test(error))).toEqual([]);
+  });
+
+  it('loses no request during reloads, and serves each new version', async () => {
+    const deploy = async (first: number, last: number): Promise<void> => {
+      /* oxlint-disable no-await-in-loop -- one reload at a time */
+      for (let round = first; round <= last; round += 1) {
+        release(`round-${round}`, { color: round % 2 ? 'red' : 'blue' });
+        expect(await reload()).toBe(0);
+        expect(await get()).toMatch(new RegExp(`^round-${round} `));
+      }
+      /* oxlint-enable no-await-in-loop */
+    };
+    const running = load();
+    await deploy(1, 7);
+    release('broken', { source: BROKEN });
+    expect(await reload()).toBe(1);
+    expect(await get()).toMatch(/^round-7 /);
+    await deploy(8, 15);
+    const result = await running.stop();
+    record('1 process', '15 reloads, 1 refused reload', result);
+    expect(result.errors).toEqual([]);
+    expect(result.requests).toBeGreaterThan(1000);
+  });
+
+  it('replaces every process of --workers 3 with no lost request', async () => {
+    await stop();
+    rmSync(join(directory, 'pids'));
+    await run(BIN, '--workers', '3');
+    let previous = startedPids();
+    expect(previous).toHaveLength(3);
+    const running = load();
+    /* oxlint-disable no-await-in-loop -- one reload at a time */
+    for (let round = 1; round <= 5; round += 1) {
+      const count = startedPids().length;
+      release(`round-${round}`);
       expect(await reload()).toBe(0);
+      // The processes write their IDs: the distribution of the connections does not matter.
+      const fresh = startedPids().slice(count);
+      expect(fresh).toHaveLength(3);
+      await vi.waitFor(() => expect(previous.filter(isRunning)).toEqual([]), { timeout: 15_000 });
+      expect(fresh.filter(isRunning)).toEqual(fresh);
+      previous = fresh;
     }
-    const { ok, errors } = await clients.stop();
-    expect(errors).toEqual([]);
-    expect(ok).toBeGreaterThan(1000);
+    /* oxlint-enable no-await-in-loop */
+    const result = await running.stop();
+    record('3 processes', '5 reloads', result);
+    expect(result.errors).toEqual([]);
+    expect(result.requests).toBeGreaterThan(1000);
   });
 
   it('keeps the old version when its Node.js binary is missing or cannot run', async () => {
@@ -215,10 +402,10 @@ describe('handover', () => {
     const version = async () => (await get()).split(' ')[3];
     await stop();
     await run(BIN, '--node', 'node');
-    const clients = load();
+    const running = load();
     /* oxlint-disable no-await-in-loop -- one reload at a time */
     for (let round = 0; round < 5; round += 1) {
-      release(`other-${round}`, { node: OTHER_NODE });
+      release(`other-${round}`, { node: OTHER_NODE, version: other });
       expect(await reload()).toBe(0);
       expect(await version()).toBe(other);
       release(`missing-${round}`, { node: join(directory, 'missing') });
@@ -229,11 +416,12 @@ describe('handover', () => {
       expect(await version()).toBe(process.version);
     }
     /* oxlint-enable no-await-in-loop */
-    release('last', { node: OTHER_NODE });
+    release('last', { node: OTHER_NODE, version: other });
     expect(await reload()).toBe(0);
-    const { ok, errors } = await clients.stop();
-    expect(errors).toEqual([]);
-    expect(ok).toBeGreaterThan(1000);
+    const result = await running.stop();
+    record(`Node.js ${process.version} and ${other}`, '11 reloads, 5 refused reloads', result);
+    expect(result.errors).toEqual([]);
+    expect(result.requests).toBeGreaterThan(1000);
     // A crash restarts the app with the same binary.
     process.kill(Number((await get()).split(' ')[2]), 'SIGKILL');
     const text = await vi.waitFor(() => get(), { timeout: 10_000, interval: 100 });

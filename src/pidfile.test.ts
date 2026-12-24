@@ -128,6 +128,19 @@ describe('requestReload', () => {
     await expect(requestReload(pidfile, 100, processes)).rejects.toThrow('No app runs');
   });
 
+  it.each(['', '0', 'app', '1.5'])('sends no signal for the PID "%s"', async (content) => {
+    writeFileSync(pidfile, content);
+    const signals: unknown[] = [];
+    // A signal to the PID 0 would reach the whole process group of the caller.
+    const reload = requestReload(
+      pidfile,
+      100,
+      system((pid) => signals.push(pid)),
+    );
+    await expect(reload).rejects.toThrow('No app runs');
+    expect(signals).toEqual([]);
+  });
+
   it('fails when the signal is not permitted', async () => {
     writeFileSync(pidfile, '123');
     const reload = requestReload(pidfile, 100, system(failure('EPERM')));

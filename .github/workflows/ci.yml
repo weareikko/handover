@@ -59,8 +59,7 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - run: npm run build
-      - run: npm pack --dry-run
+      - run: npm run test:package
 
   site:
     name: Site
