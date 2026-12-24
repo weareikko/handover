@@ -1,4 +1,4 @@
-export type ErrorCode = 'USAGE_ERROR' | 'RELOAD_ERROR';
+export type ErrorCode = 'USAGE_ERROR' | 'RELOAD_ERROR' | 'ACTIVATE_ERROR';
 
 /** An error that the CLI reports with an actionable hint. */
 export class HandoverError extends Error {
@@ -22,6 +22,22 @@ export class UsageError extends HandoverError {
 export class ReloadError extends HandoverError {
   constructor(message: string, hint?: string) {
     super(message, 'RELOAD_ERROR', hint);
+  }
+}
+
+/** The new version did not start: it is certain that the previous one is still in service. */
+export class RefusedError extends ReloadError {
+  constructor(reason: string | undefined) {
+    super(
+      `The new version did not start: ${reason}`,
+      'The previous version stays in service. Read the logs of the app.',
+    );
+  }
+}
+
+export class ActivateError extends HandoverError {
+  constructor(message: string, hint?: string) {
+    super(message, 'ACTIVATE_ERROR', hint);
   }
 }
 

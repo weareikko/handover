@@ -1,7 +1,9 @@
+import { spawn } from 'node:child_process';
 import cluster, { type Worker } from 'node:cluster';
-import { EventEmitter } from 'node:events';
-import { existsSync, readFileSync, symlinkSync } from 'node:fs';
+import { EventEmitter, once } from 'node:events';
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import type { StartConfig } from './config.js';
 import { statusFile } from './pidfile.js';
@@ -51,6 +53,44 @@ describe('start', () => {
     expect(settings).toMatchObject({ exec: config.entry, args: ['--flag'], cwd: config.cwd });
     expect(settings.execArgv[1]).toMatch(/^data:text\/javascript,/);
     expect(settings.execArgv[2]).toBe(`--env-file=${config.envFile}`);
+  });
+
+  it('gives the health check to the processes', async () => {
+    const { config, signals, setupPrimary, runtime } = setup({ health: { path: '/healthz' } });
+    const run = start(config, runtime);
+    const code = decodeURIComponent(setupPrimary.mock.calls[0]![0].execArgv[1]!);
+    expect(code).toContain('{"path":"/healthz"}');
+    signals.emit('SIGTERM');
+    await expect(run).resolves.toBe(0);
+  });
+
+  it('waits until the process with the same PID file stops', async () => {
+    const { config, signals, setupPrimary, runtime } = setup();
+    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'handover']);
+    await once(other, 'spawn');
+    writeFileSync(config.pidfile!, String(other.pid));
+    const fork = vi.fn<StartRuntime['fork']>(runtime.fork);
+    const run = start(config, { ...runtime, fork });
+    await delay(300);
+    expect(setupPrimary).toHaveBeenCalledOnce();
+    expect(fork).not.toHaveBeenCalled();
+    other.kill();
+    await vi.waitFor(() => expect(fork).toHaveBeenCalledOnce());
+    signals.emit('SIGTERM');
+    await expect(run).resolves.toBe(0);
+  });
+
+  it('stops while it waits', async () => {
+    const { config, signals, runtime } = setup();
+    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'handover']);
+    await once(other, 'spawn');
+    writeFileSync(config.pidfile!, String(other.pid));
+    const run = start(config, runtime);
+    await delay(200);
+    signals.emit('SIGTERM');
+    await expect(run).resolves.toBe(0);
+    expect(existsSync(config.pidfile!)).toBe(true);
+    other.kill();
   });
 
   it('runs without a PID file and an environment file', async () => {

@@ -9,7 +9,7 @@ Website: [handover.ikko.dev](https://handover.ikko.dev)
 ```sh
 npm install @weareikko/handover
 
-npx handover dist/index.js --pidfile app.pid
+npx handover dist/index.js --pidfile app.pid --health /healthz
 npx handover reload --pidfile app.pid
 ```
 
@@ -39,7 +39,8 @@ handover [start] <file> [options] [-- <arguments of the app>]
 | `--dotenv <file>`           | Environment file, relative to `--cwd`, read again at each reload          | None                         |
 | `--node <path>`             | Node.js binary of the app, relative to `--cwd`, read again at each reload | The one that runs `handover` |
 | `--workers <number>`        | Number of app processes                                                   | `1`                          |
-| `--start-timeout <seconds>` | Time for a new process to listen                                          | `20`                         |
+| `--health <[:port]path>`    | What a new process must answer before it goes in service                  | None: it must listen         |
+| `--start-timeout <seconds>` | Time for a new process to listen, and to be healthy                       | `20`                         |
 | `--drain-timeout <seconds>` | Time for an old process to finish its requests, before `SIGTERM`          | `10`                         |
 | `--stop-timeout <seconds>`  | Time between `SIGTERM` and `SIGKILL`                                      | `10`                         |
 
@@ -50,7 +51,36 @@ handover [start] <file> [options] [-- <arguments of the app>]
 | `SIGHUP`            | Reload             |
 | `SIGTERM`, `SIGINT` | Stop every process |
 
+When another `handover` runs with the same PID file, the new one waits until it stops, then starts at once. A process manager can so start the service with a new command before it stops the old one.
+
 When a process of the app stops by itself, `handover` starts a new one. When none can start, `handover` exits with the code `1`: the process manager then starts it again.
+
+## Health check
+
+Without `--health`, a new process goes in service as soon as it listens on a port. An app that opens another port first, or that listens and then answers only errors, replaces a good version.
+
+```sh
+handover dist/index.js --pidfile app.pid --health /healthz
+```
+
+With `--health`, a new process goes in service only when it answers this path with a status 2xx. `handover` asks every 100 milliseconds, until `--start-timeout`. The rule is the same for the first start, a reload, and a process that starts again after a crash. A reload needs no option: it uses the options of `handover start`.
+
+The old and the new process share the port, so a request to the port could reach the old one. The check does not use the port:
+
+- In the new process, `handover` keeps each server out of the cluster. The app believes that its server listens, but no client can reach it.
+- It gives a private connection directly to the server object of the app, and sends `GET <path>` through it.
+- After a good answer, it opens all the ports of the process. Only then the old process leaves.
+
+What to know:
+
+- **Several ports:** with a path only, a good answer from any HTTP server of the app is enough. Give the port of the main server: `--health :3000/healthz`.
+- **Any address:** the check works the same for `127.0.0.1`, another address, IPv6 and a Unix socket. It also works for HTTPS, without a control of the certificate.
+- **Several processes:** with `--workers`, each new process has its own check, one after the other.
+- **The request** comes from `127.0.0.1`, with the host `localhost` and the user agent `handover`. A redirection is not a good answer.
+- **The app must not need its own port to become healthy:** the port opens only after the check.
+- **HTTP/1.1 only:** an HTTP/2 server, or a server that asks for a client certificate, cannot pass the check.
+- **Only at the start:** an app that becomes unhealthy later stays in service.
+- **Choose what the path tests.** When it tests the database and the database is down, no process can start.
 
 ## Reload
 
@@ -58,28 +88,51 @@ When a process of the app stops by itself, `handover` starts a new one. When non
 handover reload --pidfile <file> [--timeout <seconds>]
 ```
 
-It sends `SIGHUP`, then waits for the result. The exit code is `0` when the new version is in service, and `1` when it did not start or gave no result in time (60 seconds by default).
+It sends `SIGHUP`, then waits for the result. The exit code is `0` when the new version is in service, and `1` when it did not start or gave no result in time (60 seconds by default). An old PID file is safe: `handover` sends no signal to a process that is not the one that wrote it.
 
 ## Deploy with releases
 
-Build each version in its own directory, and point a symbolic link to it:
+Build each version in its own directory, and point a symbolic link to the one in service:
 
 ```sh
-handover dist/index.js --cwd /srv/app/current --pidfile /srv/app/app.pid --dotenv .env
+handover dist/index.js --cwd /srv/app/current --pidfile /srv/app/app.pid --dotenv .env --health /healthz
 ```
+
+After the build, one command does the rest:
 
 ```sh
-previous=$(readlink /srv/app/current)
-ln -s "/srv/app/releases/$VERSION" /srv/app/next && mv -T /srv/app/next /srv/app/current
-
-if ! handover reload --pidfile /srv/app/app.pid; then
-  # The previous version still runs: put its link back for the next start.
-  ln -s "$previous" /srv/app/next && mv -T /srv/app/next /srv/app/current
-  exit 1
-fi
+handover activate "/srv/app/releases/$VERSION" \
+  --current /srv/app/current \
+  --pidfile /srv/app/app.pid \
+  --restart 'sudo supervisorctl restart app' \
+  --keep 5
 ```
 
-A reload loads the new code of the app, not a new version of `handover`: restart the service for that.
+| Option                | Role                                                                              | Default |
+| --------------------- | --------------------------------------------------------------------------------- | ------- |
+| `--current <link>`    | The symbolic link to the release in service, the `--cwd` of `start`               | Needed  |
+| `--pidfile <file>`    | The PID file of the app                                                           | Needed  |
+| `--restart <command>` | Shell command that starts the app when it does not run                            | None    |
+| `--keep <number>`     | Number of releases to keep. The others are deleted                                | All     |
+| `--timeout <seconds>` | Time to wait for each reload or start. Longer than the start of all the processes | `60`    |
+
+1. It points the link to the release, in one step.
+2. It reloads the app. When the app does not run (first deploy, crash), it runs the `--restart` command and waits until the app is ready.
+3. When the release does not start, it puts the link back to the previous release, and exits with the code `1`. The previous version is still in service, or `handover` starts it again. On a first deploy, it removes the link.
+4. When the release is in service, it deletes the old ones, and exits with the code `0`.
+
+To go back to an older release, activate it again: it is the same command.
+
+In detail:
+
+- **`--keep` deletes only what `activate` has put in service.** It marks each release with a file `.handover-release`, and looks only at the directories next to the new release. It never deletes the active release, the previous one, or a directory without this file. The releases that did not start go first.
+- **The failed release stays on the disk**, so that you can find the cause.
+- **No result in `--timeout`:** the new version could still go in service later. `handover` puts the link back and reloads again, so that the previous release has the last word. The new version can answer for a moment.
+- **One activation at a time:** a second one for the same link fails at once. A killed activation blocks nothing.
+- **The command runs as the user of the app:** another user cannot send the signal.
+- **It refuses** a link that is a real directory, and a release that contains the link or the PID file.
+
+A reload loads the new code of the app, not a new version of `handover`, nor new options of `handover start`: restart the service for that.
 
 ### Node.js version
 
@@ -104,7 +157,7 @@ handover dist/index.js --cwd /srv/app/current --node .node/bin/node --pidfile /s
 
 ```ini
 [program:app]
-command=/srv/app/current/node_modules/.bin/handover dist/index.js --cwd /srv/app/current --pidfile /srv/app/app.pid
+command=/srv/app/current/node_modules/.bin/handover dist/index.js --cwd /srv/app/current --pidfile /srv/app/app.pid --health /healthz
 directory=/srv/app
 autorestart=true
 stopsignal=TERM
@@ -116,7 +169,7 @@ stopwaitsecs=15
 ```ini
 [Service]
 WorkingDirectory=/srv/app
-ExecStart=/srv/app/current/node_modules/.bin/handover dist/index.js --cwd /srv/app/current --pidfile /srv/app/app.pid
+ExecStart=/srv/app/current/node_modules/.bin/handover dist/index.js --cwd /srv/app/current --pidfile /srv/app/app.pid --health /healthz
 ExecReload=/srv/app/current/node_modules/.bin/handover reload --pidfile /srv/app/app.pid
 KillMode=mixed
 Restart=always
@@ -134,6 +187,23 @@ location / {
 }
 ```
 
+## Tested frameworks
+
+A CI job reloads a small app of each framework under load, with and without `--health`, and accepts no failed request.
+
+| Framework                   | File to run                                                             |
+| --------------------------- | ----------------------------------------------------------------------- |
+| Express, Fastify, Hono, Koa | Your server file                                                        |
+| TypeScript without a build  | Your `.ts` file, with Node.js 22.18 or later                            |
+| Nuxt                        | `.output/server/index.mjs`                                              |
+| Next.js, standalone         | `.next/standalone/server.js`                                            |
+| Next.js, `next start`       | `node_modules/next/dist/bin/next`, with `-- start`                      |
+| Astro (`@astrojs/node`)     | `dist/server/entry.mjs`                                                 |
+| SvelteKit (`adapter-node`)  | `build/index.js`                                                        |
+| React Router                | `node_modules/.bin/react-router-serve`, with `-- build/server/index.js` |
+
+The apps are in [`frameworks/`](frameworks). Run one with `npm run test:frameworks -- nuxt`.
+
 ## Limits
 
 - **Two versions run together** for a moment at each reload. A database migration must work with both.
@@ -142,7 +212,7 @@ location / {
 - **Sessions in memory** are lost at each reload, as with a restart.
 - **The app must listen on a port.** `handover` does not run scripts or queue workers that listen on nothing.
 - **A killed process loses its requests.** Only reloads and stops are graceful.
-- **"Started" means "listens".** An app that listens, then fails, is not detected as a broken version.
+- **Without `--health`, "started" means "listens".** An app that listens, then fails, is not detected as a broken version. With it, `handover` checks the app at its start only.
 - Linux and macOS only.
 
 ## Library
@@ -169,7 +239,7 @@ npx skills sync
 
 ## Contributing
 
-Each pull request adds a [changelog fragment](https://github.com/weareikko/changelog) in `.changelog/`. Each merge into `main` releases what the fragments describe. `npm run check` runs all the checks.
+Each pull request adds a [changelog fragment](https://github.com/weareikko/changelog) in `.changelog/`. Each merge into `main` releases what the fragments describe. `npm run check` runs all the checks, except the tests of the frameworks.
 
 ## License
 

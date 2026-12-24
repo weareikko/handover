@@ -10,7 +10,8 @@ function setup() {
     return 0;
   });
   const requestReload = vi.fn<Runtime['requestReload']>(async () => {});
-  return { cwd: '/app', stdout, stderr, start, requestReload };
+  const activate = vi.fn<Runtime['activate']>(async (_options, log) => log('done'));
+  return { cwd: '/app', stdout, stderr, start, requestReload, activate };
 }
 
 describe('main', () => {
@@ -40,6 +41,15 @@ describe('main', () => {
     const runtime = setup();
     await expect(main(['reload', '--pidfile', 'app.pid'], runtime)).resolves.toBe(0);
     expect(runtime.requestReload).toHaveBeenCalledWith('/app/app.pid', 60_000);
+  });
+
+  it('activates a release', async () => {
+    const runtime = setup();
+    const argv = ['activate', 'releases/2', '--current', 'current', '--pidfile', 'app.pid'];
+    await expect(main(argv, runtime)).resolves.toBe(0);
+    expect(runtime.activate.mock.calls[0]![0]).toMatchObject({ release: '/app/releases/2' });
+    expect(runtime.stderr).toHaveBeenCalledWith('[handover] done');
+    expect(runtime.stdout).toHaveBeenCalledWith('In service: /app/releases/2');
   });
 
   it('returns 1 for a failed reload, with the hint', async () => {

@@ -1,0 +1,8 @@
+{
+  "name": "handover-test-koa",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "koa": "3.3.1"
+  }
+}

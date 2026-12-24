@@ -1,3 +1,5 @@
+import { gate, type HealthCheck } from './health.js';
+
 /**
  * Code loaded in each app process with `--import`.
  *
@@ -17,4 +19,23 @@ Server.prototype.closeIdleConnections = function () {
 };
 `;
 
-export const PRELOAD = `data:text/javascript,${encodeURIComponent(CODE)}`;
+const healthCode = (check: HealthCheck): string => `
+import cluster from 'node:cluster';
+import { EventEmitter } from 'node:events';
+import * as http from 'node:http';
+import * as https from 'node:https';
+import * as net from 'node:net';
+import * as tls from 'node:tls';
+import { getSystemErrorName } from 'node:util';
+const report = (state) => {
+  if (process.connected) process.send({ handover: state });
+};
+(${gate.toString()})(
+  ${JSON.stringify(check)},
+  { cluster, EventEmitter, http, https, net, tls, getSystemErrorName, report },
+);
+`;
+
+export function preload(health?: HealthCheck): string {
+  return `data:text/javascript,${encodeURIComponent(CODE + (health ? healthCode(health) : ''))}`;
+}

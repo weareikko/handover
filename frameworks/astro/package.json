@@ -1,0 +1,12 @@
+{
+  "name": "handover-test-astro",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "astro build"
+  },
+  "dependencies": {
+    "@astrojs/node": "11.2.1",
+    "astro": "7.5.2"
+  }
+}

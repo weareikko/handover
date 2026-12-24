@@ -2,7 +2,7 @@
 
 ## Project
 
-`@weareikko/handover` is a Node.js `>=22.12`, ESM TypeScript CLI and library with no runtime dependency. `start` runs a server in `node:cluster` processes and replaces them on `SIGHUP` with no lost request; `reload` sends the signal and waits for the result.
+`@weareikko/handover` is a Node.js `>=22.12`, ESM TypeScript CLI and library with no runtime dependency. `start` runs a server in `node:cluster` processes and replaces them on `SIGHUP` with no lost request; `reload` sends the signal and waits for the result; `activate` puts a release directory in service.
 
 ## Commands
 
@@ -11,14 +11,17 @@
 - Tests: `npm test` (builds first: the integration tests run `bin/handover.js` from `dist/`)
 - Coverage: `npm run test:ci`
 - Build: `npm run build`
+- Real frameworks: `npm run test:frameworks -- <name>` (`frameworks/run.js`, installs the app; its own workflow, `frameworks.yml`)
 - Landing page: `npm run site:dev`, `npm run site:build` (to `site/dist/`)
 
 ## Architecture map
 
 - `src/supervisor.ts`: the logic of start, reload, replacement and stop. No I/O: `fork` is injected.
 - `src/start.ts`: connects the supervisor to `node:cluster`, the signals and the PID file.
-- `src/pidfile.ts`: PID file, status file (`<pidfile>.status`) and `requestReload()`.
-- `src/preload.ts`: code loaded in each app process with `--import`; delays `closeIdleConnections()`.
+- `src/pidfile.ts`: PID file, status file (`<pidfile>.status`), `writerOf()` (is the process of a PID file still the one that wrote it?) and `requestReload()`.
+- `src/preload.ts`: code loaded in each app process with `--import`; delays `closeIdleConnections()`, and adds the health check.
+- `src/health.ts`: `gate()` runs in each app process. It keeps the servers out of the cluster until one answers `--health`.
+- `src/activate.ts`: link, reload or restart, return to the previous release, deletion of old releases. `src/lock.ts`: one activation at a time.
 - `src/config.ts`: argv. `src/cli.ts`: `main(argv, runtime)`, help and version. `src/errors.ts`: errors with a hint.
 - `site/`: the landing page, not in the npm package. One font size, two weights, black and white, four columns: keep it so. `demo.ts` gives each frame of the demo, `main.ts` plays it and changes the theme. `vite.config.ts` writes `_headers`, with the hashes of the inline code for the security policy: add no `style` attribute and no other origin. The options, the limits and the examples repeat the README: change both.
 
@@ -27,6 +30,10 @@
 - Retire an old process with `disconnect()` first, and `SIGTERM` only after the drain time. The other order loses requests.
 - Never resolve the symbolic link of `--cwd`: each reload must follow it again.
 - Read no file of the package after the start: a deploy can delete the release that contains it.
+- `gate()` becomes text in a `data:` URL: use nothing from outside the function. It replaces the private `cluster._getServer()`: test a change with each supported version of Node.js.
+- The health check must never use the shared port: the old process could answer.
+- At a stop, `SIGTERM` comes before `disconnect()`, which closes the servers of the app before its own handler can.
+- `activate` deletes only directories that contain its marker, and never deletes after a failure.
 - `cluster.setupPrimary()` cannot choose the Node.js binary: `start.ts` changes `process.execPath` only during the synchronous `cluster.fork()`.
 - Do not name an option `--env-file`: Node.js reads it itself, even after the name of the script.
 - A reload asked during a reload starts one more round, so that the last code wins.
@@ -34,7 +41,7 @@
 ## Testing guidance
 
 - Colocated tests: `foo.ts` → `foo.test.ts`. Coverage thresholds are 100% (98% branches).
-- Unit tests use `FakeWorker` and fake timers. `src/integration.test.ts` uses real processes and connections, and accepts no request error. The test that changes the version of Node.js runs only when `HANDOVER_OTHER_NODE` is the path of a second Node.js binary: CI sets it.
+- Unit tests use `FakeWorker` and fake timers. `*integration.test.ts` use real processes and connections, and accept no request error; `src/test-site.ts` builds their releases. The test that changes the version of Node.js runs only when `HANDOVER_OTHER_NODE` is the path of a second Node.js binary: CI sets it.
 
 ## Release and repository notes
 

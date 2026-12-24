@@ -1,6 +1,8 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import type { ActivateOptions } from './activate.js';
 import { errorMessage, UsageError } from './errors.js';
+import { type HealthCheck, parseHealth } from './health.js';
 
 export interface StartConfig {
   command: 'start';
@@ -14,6 +16,8 @@ export interface StartConfig {
   /** The Node.js binary of the app processes, absolute. */
   node?: string;
   workers: number;
+  /** What a new process must answer before it goes in service. */
+  health?: HealthCheck;
   /** Times in milliseconds. */
   startTimeout: number;
   drainTimeout: number;
@@ -25,6 +29,10 @@ export interface ReloadConfig {
   pidfile: string;
   /** In milliseconds. */
   timeout: number;
+}
+
+export interface ActivateConfig extends ActivateOptions {
+  command: 'activate';
 }
 
 function parse<T>(parser: () => T): T {
@@ -58,6 +66,42 @@ function resolveReload(argv: string[], base: string): ReloadConfig {
   };
 }
 
+function resolveActivate(argv: string[], base: string): ActivateConfig {
+  const { values, positionals } = parse(() =>
+    parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        current: { type: 'string' },
+        pidfile: { type: 'string' },
+        restart: { type: 'string' },
+        keep: { type: 'string' },
+        timeout: { type: 'string', default: '60' },
+      },
+    }),
+  );
+  const [release, ...others] = positionals;
+  if (!release || others.length > 0) {
+    throw new UsageError('Give one directory: `handover activate <release>`.');
+  }
+  if (!values.current) throw new UsageError('`handover activate` needs --current.');
+  if (!values.pidfile) throw new UsageError('`handover activate` needs --pidfile.');
+  if (values.restart?.trim() === '') throw new UsageError('--restart is a command, not "".');
+  const keep = values.keep === undefined ? undefined : Number(values.keep);
+  if (keep !== undefined && (!Number.isInteger(keep) || keep < 1)) {
+    throw new UsageError(`--keep is a number from 1, not "${values.keep}".`);
+  }
+  return {
+    command: 'activate',
+    release: resolve(base, release),
+    current: resolve(base, values.current),
+    pidfile: resolve(base, values.pidfile),
+    restart: values.restart,
+    keep,
+    timeout: seconds('timeout', values.timeout),
+  };
+}
+
 function resolveStart(argv: string[], base: string): StartConfig {
   const separator = argv.indexOf('--');
   const own = separator === -1 ? argv : argv.slice(0, separator);
@@ -73,6 +117,7 @@ function resolveStart(argv: string[], base: string): StartConfig {
         dotenv: { type: 'string' },
         node: { type: 'string' },
         workers: { type: 'string', default: '1' },
+        health: { type: 'string' },
         'start-timeout': { type: 'string', default: '20' },
         'drain-timeout': { type: 'string', default: '10' },
         'stop-timeout': { type: 'string', default: '10' },
@@ -102,14 +147,19 @@ function resolveStart(argv: string[], base: string): StartConfig {
     envFile: values.dotenv === undefined ? undefined : resolve(cwd, values.dotenv),
     node: values.node === undefined ? undefined : resolve(cwd, values.node),
     workers,
+    health: values.health === undefined ? undefined : parseHealth(values.health),
     startTimeout: seconds('start-timeout', values['start-timeout']),
     drainTimeout: seconds('drain-timeout', values['drain-timeout']),
     stopTimeout: seconds('stop-timeout', values['stop-timeout']),
   };
 }
 
-export function resolveConfig(argv: string[], base: string): StartConfig | ReloadConfig {
+export function resolveConfig(
+  argv: string[],
+  base: string,
+): StartConfig | ReloadConfig | ActivateConfig {
   const [command, ...rest] = argv;
   if (command === 'reload') return resolveReload(rest, base);
+  if (command === 'activate') return resolveActivate(rest, base);
   return resolveStart(command === 'start' ? rest : argv, base);
 }
