@@ -13,6 +13,7 @@ describe('resolveConfig', () => {
       envFile: undefined,
       node: undefined,
       workers: 1,
+      health: undefined,
       startTimeout: 20_000,
       drainTimeout: 10_000,
       stopTimeout: 10_000,
@@ -43,7 +44,43 @@ describe('resolveConfig', () => {
     });
   });
 
+  it('resolves activate', () => {
+    const argv = ['activate', 'releases/2', '--current', 'current', '--pidfile', 'app.pid'];
+    expect(resolveConfig(argv, '/app')).toEqual({
+      command: 'activate',
+      release: '/app/releases/2',
+      current: '/app/current',
+      pidfile: '/app/app.pid',
+      restart: undefined,
+      keep: undefined,
+      timeout: 60_000,
+    });
+    argv.push('--restart', 'systemctl restart app', '--keep', '5', '--timeout', '90');
+    expect(resolveConfig(argv, '/app')).toMatchObject({
+      restart: 'systemctl restart app',
+      keep: 5,
+      timeout: 90_000,
+    });
+  });
+
   it.each([
+    ['/healthz', { path: '/healthz' }],
+    [':3000/health?full=1', { path: '/health?full=1', port: 3000 }],
+  ])('reads --health %s', (value, expected) => {
+    expect(resolveConfig(['a.js', '--health', value], '/app')).toMatchObject({ health: expected });
+  });
+
+  it.each([
+    [['a.js', '--health', 'healthz']],
+    [['a.js', '--health', 'http://127.0.0.1/healthz']],
+    [['a.js', '--health', ':0/healthz']],
+    [['a.js', '--health', ':70000/healthz']],
+    [['activate']],
+    [['activate', 'a', 'b', '--current', 'c', '--pidfile', 'p']],
+    [['activate', 'a', '--pidfile', 'p']],
+    [['activate', 'a', '--current', 'c']],
+    [['activate', 'a', '--current', 'c', '--pidfile', 'p', '--keep', '0']],
+    [['activate', 'a', '--current', 'c', '--pidfile', 'p', '--restart', ' ']],
     [['start']],
     [['a.js', 'b.js']],
     [['a.js', '--unknown']],

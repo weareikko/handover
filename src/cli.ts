@@ -1,3 +1,4 @@
+import { activate } from './activate.js';
 import { resolveConfig } from './config.js';
 import { errorMessage, HandoverError } from './errors.js';
 import { requestReload } from './pidfile.js';
@@ -5,6 +6,7 @@ import { defaultStartRuntime, start } from './start.js';
 
 export const HELP = `Usage: handover [start] <file> [options] [-- <arguments of the app>]
        handover reload --pidfile <file> [--timeout <seconds>]
+       handover activate <release> --current <link> --pidfile <file> [options]
 
 ${__PKG_NAME__} ${__PKG_VERSION__}: run a Node.js server, and reload it with no lost request.
 
@@ -12,6 +14,9 @@ Commands:
   start                      Run the app (default). SIGHUP reloads it, SIGTERM stops it.
   reload                     Reload a running app and wait for the result. Exit code 1 when the
                              new version does not start: the previous one stays in service.
+  activate                   Point the link to a release, then reload the app, or start it when it
+                             does not run. Exit code 1 when the release does not start: the
+                             previous one is back in service.
 
 Options of start:
   --cwd <directory>          Working directory of the app. A symbolic link is followed again at
@@ -21,13 +26,24 @@ Options of start:
   --node <path>              Node.js binary of the app, from --cwd, read again at each reload
                              (default: the one that runs handover)
   --workers <number>         Number of app processes (default: 1)
-  --start-timeout <seconds>  Time for a new process to listen (default: 20)
+  --health <[:port]path>     A new process goes in service only when it answers this path with a
+                             status 2xx, for example /healthz or :3000/healthz
+                             (default: when it listens)
+  --start-timeout <seconds>  Time for a new process to listen, and to be healthy (default: 20)
   --drain-timeout <seconds>  Time for an old process to finish its requests (default: 10)
   --stop-timeout <seconds>   Time between SIGTERM and SIGKILL (default: 10)
 
 Options of reload:
   --pidfile <file>           The PID file of the running app
   --timeout <seconds>        Time to wait for the result (default: 60)
+
+Options of activate:
+  --current <link>           The symbolic link to the release in service, the --cwd of start
+  --pidfile <file>           The PID file of the app
+  --restart <command>        Shell command that starts the app when it does not run
+  --keep <number>            Delete the oldest releases that activate has put in service, next to
+                             the new one, and keep this number (default: delete nothing)
+  --timeout <seconds>        Time to wait for each reload or start (default: 60)
 
   --help, -h                 Show this help
   --version, -v              Show the version
@@ -40,6 +56,7 @@ export interface Runtime {
   stderr: (text: string) => void;
   start: typeof start;
   requestReload: typeof requestReload;
+  activate: typeof activate;
 }
 
 function defaultRuntime(): Runtime {
@@ -49,6 +66,7 @@ function defaultRuntime(): Runtime {
     stderr: (text) => process.stderr.write(`${text}\n`),
     start,
     requestReload,
+    activate,
   };
 }
 
@@ -71,9 +89,14 @@ export async function main(
 
   try {
     const config = resolveConfig(argv, runtime.cwd);
+    const log = (message: string): void => runtime.stderr(`[handover] ${message}`);
     if (config.command === 'start') {
-      const log = (message: string): void => runtime.stderr(`[handover] ${message}`);
       return await runtime.start(config, defaultStartRuntime(log));
+    }
+    if (config.command === 'activate') {
+      await runtime.activate(config, log);
+      runtime.stdout(`In service: ${config.release}`);
+      return 0;
     }
     await runtime.requestReload(config.pidfile, config.timeout);
     runtime.stdout('The new version is in service.');

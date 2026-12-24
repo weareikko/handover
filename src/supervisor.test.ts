@@ -76,6 +76,25 @@ describe('Supervisor', () => {
     expect(log).toHaveBeenCalledWith('The app did not start: it does not listen after 5 s');
   });
 
+  it('says why a process is not healthy', async () => {
+    const { supervisor, forked, behavior, log } = setup({ health: '/healthz' });
+    behavior.next = 'silent';
+    const run = supervisor.run();
+    for (const message of [
+      'a message of the app',
+      null,
+      { handover: 1 },
+      { handover: 'status 500' },
+    ]) {
+      forked[0]!.emit('message', message);
+    }
+    await flush(5000);
+    await expect(run).resolves.toBe(1);
+    expect(log).toHaveBeenCalledWith(
+      'The app did not start: no good answer on /healthz after 5 s (status 500)',
+    );
+  });
+
   it('stops during the start', async () => {
     const { supervisor, forked, behavior, onReady } = setup({ workers: 2 });
     behavior.next = 'silent';
@@ -124,6 +143,20 @@ describe('Supervisor', () => {
     await flush(10_000);
     expect(forked[0]?.signals).toEqual([]);
     expect(forked).toHaveLength(2);
+  });
+
+  it('closes the channel of a process that does not leave at once', async () => {
+    const { supervisor, forked } = setup();
+    const run = supervisor.run();
+    await flush();
+    forked[0]!.obedient = false;
+    supervisor.stop();
+    expect(forked[0]?.connected).toBe(true);
+    await flush(200);
+    expect(forked[0]?.connected).toBe(false);
+    forked[0]!.exit(0);
+    await expect(run).resolves.toBe(0);
+    expect(forked[0]?.signals).toEqual(['SIGTERM']);
   });
 
   it('kills an old process that ignores SIGTERM', async () => {

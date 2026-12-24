@@ -70,7 +70,10 @@
             <p class="text">Node.js 22.12 or later, on Linux or macOS.</p>
           </div>
           <div>
-            <code>npx handover dist/index.js <span>--pidfile app.pid</span></code>
+            <code
+              >npx handover dist/index.js <span>--pidfile app.pid</span>
+              <span>--health /healthz</span></code
+            >
             <p class="text">Starts the app. Give this command to Supervisor or systemd.</p>
           </div>
           <div>
@@ -80,6 +83,16 @@
               with 1 when it is not.
             </p>
           </div>
+          <div>
+            <code
+              >npx handover activate releases/2 <span>--current current</span>
+              <span>--pidfile app.pid</span> <span>--keep 5</span></code
+            >
+            <p class="text">
+              Puts a release in service: changes the link, reloads the app, and deletes the old
+              releases. When the release does not start, the previous one comes back.
+            </p>
+          </div>
         </div>
       </section>
 
@@ -87,12 +100,25 @@
         <h2>Features</h2>
         <ul class="content features">
           <li>When the new version does not start, the old one stays in service.</li>
+          <li>With a health URL, a version that answers errors gets no request.</li>
           <li>The app does not change, and handover has no dependency.</li>
           <li>Each reload reads the code and the environment file again.</li>
           <li>A reload can change the version of Node.js.</li>
           <li>One or more processes share the port.</li>
           <li>A process that crashes starts again.</li>
+          <li>One command deploys a release, or goes back to an older one.</li>
         </ul>
+      </section>
+
+      <section class="grid">
+        <h2>Frameworks</h2>
+        <div class="content">
+          <p class="text">
+            Tested under load with Express, Fastify, Hono, Koa, Nuxt, Next.js, Astro, SvelteKit,
+            React Router and TypeScript files.
+            <a href="https://github.com/weareikko/handover#tested-frameworks">The file to run</a>
+          </p>
+        </div>
       </section>
 
       <section class="grid">
@@ -135,8 +161,10 @@
           <dd>Node.js binary of the app. By default, the one of handover.</dd>
           <dt><code>--workers</code></dt>
           <dd>Number of app processes. By default, 1.</dd>
+          <dt><code>--health</code></dt>
+          <dd>Path that a new process must answer before it takes the traffic.</dd>
           <dt><code>--start-timeout</code></dt>
-          <dd>Time for a new process to listen. By default, 20 seconds.</dd>
+          <dd>Time for a new process to be ready. By default, 20 seconds.</dd>
           <dt><code>--drain-timeout</code></dt>
           <dd>Time to finish, before <code>SIGTERM</code>. By default, 10 seconds.</dd>
           <dt><code>--stop-timeout</code></dt>
@@ -155,7 +183,7 @@
               version.
             </li>
             <li>
-              <b>Listening is not healthy.</b> An app that listens, then fails, is not detected.
+              <b>The health check is for the start.</b> An app that fails later is not detected.
             </li>
             <li>
               <b>Two versions run together</b> for a moment. The database and the memory must allow

@@ -6,6 +6,7 @@ export interface WorkerLike {
   isConnected(): boolean;
   disconnect(): unknown;
   on(event: 'error', listener: (error: Error) => void): unknown;
+  on(event: 'message', listener: (message: unknown) => void): unknown;
   once(event: 'listening', listener: () => void): unknown;
   once(event: 'exit', listener: (code: number | null, signal: string | null) => void): unknown;
 }
@@ -21,6 +22,8 @@ export interface SupervisorOptions {
   fork: () => WorkerLike;
   /** Number of app processes. */
   workers: number;
+  /** The path of the health check. A process then sends `listening` only after a good answer. */
+  health?: string;
   /** Time for a new process to listen, in milliseconds. */
   startTimeout: number;
   /** Time for an old process to finish its requests before SIGTERM, in milliseconds. */
@@ -34,6 +37,9 @@ export interface SupervisorOptions {
 
 /** Wait before a new try when a process fails or stops just after its start. */
 const RETRY_DELAY = 1000;
+
+/** Time for an app to handle SIGTERM before its channel closes. */
+const DISCONNECT_DELAY = 200;
 
 const delay = (time: number): Promise<void> =>
   new Promise((resolve) => {
@@ -141,7 +147,7 @@ export class Supervisor {
   }
 
   #start(): Promise<WorkerLike> {
-    const { fork, log, startTimeout } = this.#options;
+    const { fork, health, log, startTimeout } = this.#options;
     const started = Promise.withResolvers<WorkerLike>();
     if (this.#stopping) {
       started.reject(new Error('the supervisor is stopping'));
@@ -150,9 +156,14 @@ export class Supervisor {
 
     const worker = fork();
     let listeningAt = 0;
+    let state = 'no server listens';
     this.#alive.add(worker);
     const timer = setTimeout(() => {
-      started.reject(new Error(`it does not listen after ${startTimeout / 1000} s`));
+      const time = `${startTimeout / 1000} s`;
+      const reason = health
+        ? `no good answer on ${health} after ${time} (${state})`
+        : `it does not listen after ${time}`;
+      started.reject(new Error(reason));
       worker.process.kill('SIGKILL');
     }, startTimeout);
 
@@ -166,6 +177,11 @@ export class Supervisor {
       this.#alive.delete(worker);
       started.reject(error);
       if (this.#stopping) this.#finishWhenEmpty();
+    });
+    // The health check runs in the process, which says why it is not ready: see `health.ts`.
+    worker.on('message', (message) => {
+      const report = (message as { handover?: unknown } | null)?.handover;
+      if (typeof report === 'string') state = report;
     });
     worker.once('listening', () => {
       clearTimeout(timer);
@@ -227,6 +243,13 @@ export class Supervisor {
   #terminate(worker: WorkerLike): void {
     if (!this.#alive.has(worker)) return;
     worker.process.kill('SIGTERM');
+    // The channel of the cluster keeps the process alive: an app that waits until it has nothing
+    // left to do, and does not call `process.exit()`, leaves only when this channel closes. The app
+    // must get the signal first: `disconnect()` closes its servers before its own handler does.
+    const channel = setTimeout(() => {
+      if (worker.isConnected()) worker.disconnect();
+    }, DISCONNECT_DELAY);
+    worker.once('exit', () => clearTimeout(channel));
     const timer = setTimeout(() => worker.process.kill('SIGKILL'), this.#options.stopTimeout);
     worker.once('exit', () => clearTimeout(timer));
   }
