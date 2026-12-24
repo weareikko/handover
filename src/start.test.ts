@@ -1,7 +1,16 @@
 import { spawn } from 'node:child_process';
 import cluster, { type Worker } from 'node:cluster';
 import { EventEmitter, once } from 'node:events';
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,7 +20,7 @@ import { defaultStartRuntime, start, type StartRuntime } from './start.js';
 import { FakeWorker, makeDirectory } from './test-utils.js';
 
 function setup(overrides: Partial<StartConfig> = {}) {
-  const directory = makeDirectory();
+  const directory = realpathSync(makeDirectory());
   const config: StartConfig = {
     command: 'start',
     entry: join(directory, 'app.js'),
@@ -33,7 +42,7 @@ function setup(overrides: Partial<StartConfig> = {}) {
     return worker;
   };
   const log = vi.fn<(message: string) => void>();
-  return { config, signals, setupPrimary, runtime: { log, setupPrimary, fork, signals } };
+  return { config, signals, setupPrimary, log, runtime: { log, setupPrimary, fork, signals } };
 }
 
 describe('start', () => {
@@ -61,6 +70,7 @@ describe('start', () => {
   it('gives the health check to the processes', async () => {
     const { config, signals, setupPrimary, runtime } = setup({ health: { path: '/healthz' } });
     const run = start(config, runtime);
+    await vi.waitFor(() => expect(setupPrimary).toHaveBeenCalledOnce());
     const code = decodeURIComponent(setupPrimary.mock.calls[0]![0].execArgv[1]!);
     expect(code).toContain('{"path":"/healthz"}');
     signals.emit('SIGTERM');
@@ -68,14 +78,13 @@ describe('start', () => {
   });
 
   it('waits until the process with the same PID file stops', async () => {
-    const { config, signals, setupPrimary, runtime } = setup();
+    const { config, signals, runtime } = setup();
     const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'handover']);
     await once(other, 'spawn');
     writeFileSync(config.pidfile!, String(other.pid));
     const fork = vi.fn<StartRuntime['fork']>(runtime.fork);
     const run = start(config, { ...runtime, fork });
     await delay(300);
-    expect(setupPrimary).toHaveBeenCalledOnce();
     expect(fork).not.toHaveBeenCalled();
     other.kill();
     await vi.waitFor(() => expect(fork).toHaveBeenCalledOnce());
@@ -129,6 +138,120 @@ describe('start', () => {
     signals.emit('SIGTERM');
     await expect(run).resolves.toBe(0);
     expect(fork).toHaveBeenCalledWith('/app/.node/bin/node');
+  });
+
+  /** `current` is a link to `v1`. Another process starts each time that `crash()` stops the last one. */
+  async function linked(more: (root: string) => Partial<StartConfig> = () => ({})) {
+    const root = realpathSync(makeDirectory());
+    const cwd = join(root, 'current');
+    const point = (name: string) => {
+      rmSync(cwd, { force: true });
+      symlinkSync(join(root, name), cwd);
+    };
+    for (const name of ['v1', 'v2']) mkdirSync(join(root, name));
+    point('v1');
+    const context = setup({
+      cwd,
+      entry: join(cwd, 'dist/app.js'),
+      envFile: join(cwd, '.env'),
+      node: join(cwd, '.node/bin/node'),
+      pidfile: join(root, 'app.pid'),
+      workers: 2,
+      ...more(root),
+    });
+    const workers: FakeWorker[] = [];
+    const fork = vi.fn<StartRuntime['fork']>(() => {
+      const worker = context.runtime.fork();
+      workers.push(worker);
+      return worker;
+    });
+    const run = start(context.config, { ...context.runtime, fork });
+    await vi.waitFor(() => expect(existsSync(context.config.pidfile!)).toBe(true));
+    const crash = async () => {
+      const count = workers.length;
+      workers.at(-1)!.exit(1);
+      await vi.waitFor(() => expect(workers).toHaveLength(count + 1), { timeout: 3000 });
+    };
+    const stop = async () => {
+      context.signals.emit('SIGTERM');
+      await expect(run).resolves.toBe(0);
+    };
+    /** The settings of the last process. */
+    const last = () => ({
+      ...context.setupPrimary.mock.lastCall![0],
+      node: fork.mock.lastCall![0],
+    });
+    return { ...context, root, point, fork, crash, stop, last };
+  }
+
+  it('starts each process from the real directory, and follows the link at a reload', async () => {
+    const { root, point, setupPrimary, signals, fork, crash, stop, last } = await linked();
+    const v1 = join(root, 'v1');
+    const settings = {
+      exec: join(v1, 'dist/app.js'),
+      cwd: v1,
+      execArgv: ['--import', expect.any(String), `--env-file=${join(v1, '.env')}`],
+      node: join(v1, '.node/bin/node'),
+    };
+    expect(setupPrimary).toHaveBeenCalledTimes(2);
+    expect(last()).toMatchObject(settings);
+    point('v2');
+    await crash();
+    expect(last()).toMatchObject(settings);
+    signals.emit('SIGHUP');
+    await vi.waitFor(() => expect(fork).toHaveBeenCalledTimes(5));
+    expect(last()).toMatchObject({ exec: join(root, 'v2/dist/app.js'), cwd: join(root, 'v2') });
+    await stop();
+  });
+
+  it('does not change a path outside --cwd', async () => {
+    const { root, stop, last } = await linked((directory) => ({
+      entry: join(directory, '..app/app.js'),
+      envFile: join(directory, 'shared/.env'),
+      node: '/usr/bin/node',
+    }));
+    expect(last()).toMatchObject({
+      exec: join(root, '..app/app.js'),
+      cwd: join(root, 'v1'),
+      execArgv: ['--import', expect.any(String), `--env-file=${join(root, 'shared/.env')}`],
+      node: '/usr/bin/node',
+    });
+    await stop();
+  });
+
+  it('pins a name that starts with two dots inside --cwd', async () => {
+    const { root, stop, last } = await linked((directory) => ({
+      entry: join(directory, 'current/..app/app.js'),
+    }));
+    expect(last().exec).toBe(join(root, 'v1/..app/app.js'));
+    await stop();
+  });
+
+  it('follows the link for a crash only when the directory in service is gone', async () => {
+    const { root, point, log, crash, stop, last } = await linked();
+    point('v2');
+    rmSync(join(root, 'v1'), { recursive: true });
+    await crash();
+    expect(last().cwd).toBe(join(root, 'v2'));
+    expect(log).toHaveBeenCalledWith(
+      `${join(root, 'v1')} does not exist any more: the new process runs ${join(root, 'v2')}.`,
+    );
+    await stop();
+  });
+
+  it('refuses a reload when the link is broken', async () => {
+    const { config, signals, fork, stop } = await linked();
+    unlinkSync(config.cwd);
+    signals.emit('SIGHUP');
+    const status = await vi.waitFor(() =>
+      JSON.parse(readFileSync(statusFile(config.pidfile!), 'utf8')),
+    );
+    expect(status).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^no directory for --cwd: ENOENT/),
+    });
+    expect(fork).toHaveBeenCalledTimes(2);
+    await stop();
   });
 
   it('forks with another Node.js binary, then puts the current one back', () => {

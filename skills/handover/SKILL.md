@@ -224,10 +224,11 @@ Use one process, or about one for each CPU when the app is limited by CPU. More 
 - **`--timeout` of `reload` (60 s) must be longer than `--workers` × `--start-timeout`:** the processes start one after the other. After a timeout, the reload continues, and the new version can still go in service.
 - **A reload does not update `handover`**, the options of `start` (`--health`, `--workers`…) or the Node.js that runs it. Restart the service for that, with a short outage. When a tool replaces the service and starts the new process before it stops the old one, keep the same `--pidfile`: the new process waits, then starts at once. An older `handover` refuses an option that it does not know: deploy the new version of the package before you change the service command.
 - **Never restart the service in a deploy.** `supervisorctl restart` and `systemctl restart` close the port. Use `activate` or `reload`.
-- **Old releases can be deleted**, also the one that `handover` started from (since 0.0.3): it reads no file of its package after its start. Never delete the release behind `current`.
+- **A crash starts the version in service again**, also when `current` already points to another release: only a reload follows the link again. This needs releases: with a deploy that overwrites the files in place, a process that starts again after a crash loads the new files, also after a reload that failed.
+- **Old releases can be deleted**, also the one that `handover` started from (since 0.0.3): it reads no file of its package after its start. Never delete the release behind `current`, nor the one in service: after a crash, `handover` would follow the link, and its logs would say `does not exist any more`.
 - **An old PID file** stays when `handover` is killed (`SIGKILL`, power cut), and its ID can later belong to another process. `reload` and `activate` recognise it with `ps`. Your own scripts must not send a signal with this file alone.
 - **SvelteKit** stops slowly when the service stops less than about one second after a reload: its old process waits until `--stop-timeout`. No request is lost.
-- **Point `--cwd` to the `current` link**, not to a release. With the path of a release, each reload starts the old code.
+- **Point `--cwd` to the `current` link**, not to a release. With the path of a release, each reload starts the old code. Do not put the link in `<file>` either (`--cwd /srv/app` with `current/dist/index.js`): a crash would then load the release behind the link.
 - **A new version of the package on npm** can take some minutes to become available. A `min-release-age` setting of npm also hides it.
 
 ## Diagnose

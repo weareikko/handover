@@ -12,6 +12,10 @@ runs everything up to the next wait.
 - `node:cluster`, `child_process` and the kernel give the events of the type `Event`, and only when
   `State.isPossible` is true. For example, a process that listened never gives a spawn error, and a
   dead process gives no event.
+- A version is a number. `Config.lookup` and `Config.gone` give the result of each call of `locate`, and can
+  be anything: a new version at each call, an error, or a version in service that does not exist any more.
+  The model does not see `start.ts`, which makes a directory of this version, nor a change of the files in
+  this directory.
 - A signal has no effect by itself: the exit is a separate event, that can come later or never.
 - The timers can end in any order. The model has no clock, so it proves nothing about durations.
 - "Listening" and "alive" are what the supervisor was told. The model does not see the connections, the
@@ -59,6 +63,16 @@ inductive Purpose where
   | retry (generation : Nat)
   deriving DecidableEq, Repr
 
+/-- Why a process runs its version. -/
+inductive Origin where
+  /-- The first start, or a round of a reload: the version that its `locate()` found. -/
+  | round
+  /-- A replacement: the version in service. -/
+  | replacement
+  /-- A replacement, when the version in service does not exist any more: what `locate()` found then. -/
+  | fallback
+  deriving DecidableEq, Repr
+
 /-- One entry of the log. -/
 inductive Obs where
   | ev (e : Event)
@@ -66,6 +80,14 @@ inductive Obs where
   | forked (w : Nat)
   /-- `fork()` throws. -/
   | forkFailed (w : Nat)
+  /-- The call number `w` of `fork` gets the version `v`. -/
+  | runs (w v : Nat) (origin : Origin)
+  /-- `locate()` gives the version `v` to a start of all the processes. -/
+  | located (v : Nat)
+  /-- `locate()` throws. -/
+  | locateFailed
+  /-- For a replacement, `locate()` finds that the version in service, `v`, does not exist any more. -/
+  | gone (v : Nat)
   | disconnect (w : Nat)
   | sigterm (w : Nat)
   | sigkill (w : Nat)
@@ -87,6 +109,8 @@ inductive Obs where
   | reloadStart
   /-- One round of a reload starts. -/
   | roundStart
+  /-- `v` enters `#version`: a start of all the processes succeeded. -/
+  | accepted (v : Nat)
   /-- The process enters `#active`: it is in service. -/
   | serve (w : Nat)
   /-- The process enters `#standIns`: it serves the app until the last code starts again. -/
@@ -102,6 +126,11 @@ structure Config where
   pos : 0 < workers
   /-- `throws k`: the call number `k` of `fork` throws. The theorems hold for every function. -/
   throws : Nat → Bool
+  /-- `lookup k`: the version that the call number `k` of `locate` finds when it follows the link, or
+  `none` when it throws. The link can change at any time: the theorems hold for every function. -/
+  lookup : Nat → Option Nat
+  /-- `gone k`: at the call number `k` of `locate`, the version in service does not exist any more. -/
+  gone : Nat → Bool
 
 /-- What `run()` and `reload()` wait for. -/
 inductive Main where
@@ -113,6 +142,12 @@ inductive Main where
 structure State where
   /-- Number of calls to `fork`. -/
   forks : Nat := 0
+  /-- Number of calls to `locate`. -/
+  lookups : Nat := 0
+  /-- `version` in `run` and `#replaceAll`: the version of the last start of all the processes. -/
+  candidate : Nat := 0
+  /-- `#version`. The code sets it before the first replacement. -/
+  version : Nat := 0
   nextTimer : Nat := 0
   alive : List Nat := []
   active : List Nat := []
@@ -194,16 +229,35 @@ def startFailed (s : State) : State :=
   ({ s with exitCode := some 1 }.emit .startFailed).finishWhenEmpty
 
 /-- The synchronous part of `#start`. No process when the supervisor stops or when `fork` throws. -/
-def fork (cfg : Config) (s : State) : State × Option Nat :=
+def fork (cfg : Config) (v : Nat) (origin : Origin) (s : State) : State × Option Nat :=
   if s.stopping then (s, none)
   else
     let w := s.forks
-    let s := { s with forks := w + 1 }
+    let s := { s with forks := w + 1 }.emit (.runs w v origin)
     if cfg.throws w then (s.emit (.forkFailed w), none)
     else
       let s := { s with
         alive := s.alive ++ [w], connected := s.connected ++ [w], starting := s.starting ++ [w] }
       ((s.emit (.forked w)).arm (.start w), some w)
+
+/-- `locate()`, then the first `#start` of `#startAll`. -/
+def startFirst (cfg : Config) (s : State) : State × Option Nat :=
+  let found := cfg.lookup s.lookups
+  let s := { s with lookups := s.lookups + 1 }
+  match found with
+  | some v => ({ s with candidate := v }.emit (.located v)).fork cfg v .round
+  | none => (s.emit .locateFailed, none)
+
+/-- `locate(#version)`, then `#start`, in `#replaceOne`. -/
+def startReplacement (cfg : Config) (s : State) : State × Option Nat :=
+  let call := s.lookups
+  let s := { s with lookups := call + 1 }
+  if cfg.gone call then
+    let s := s.emit (.gone s.version)
+    match cfg.lookup call with
+    | some v => s.fork cfg v .fallback
+    | none => (s.emit .locateFailed, none)
+  else s.fork cfg s.version .replacement
 
 /-- The end of the loop of `reload`. -/
 def finishReload (ok replaced : Bool) (s : State) : State :=
@@ -213,10 +267,10 @@ def finishReload (ok replaced : Bool) (s : State) : State :=
 /-- `replaced` in `#replaceAll`. -/
 def replaced (s : State) : Bool := s.active.any (· ∉ s.before)
 
-/-- One turn of the loop of `reload`: `#replaceAll`, up to its first wait. When the first `fork`
+/-- One turn of the loop of `reload`: `#replaceAll`, up to its first wait. When `locate` or the first `fork`
 throws, `#pending` is false: the loop ends. -/
 def beginRound (cfg : Config) (s : State) : State :=
-  match fork cfg ({ s with pending := false, reloading := true }.emit .roundStart) with
+  match startFirst cfg ({ s with pending := false, reloading := true }.emit .roundStart) with
   | (s, some w) => { s with main := .starting [] w }
   | (s, none) => (s.emit (.roundFailed s.replaced)).finishReload false s.replaced
 
@@ -239,6 +293,9 @@ def startAllFailed (cfg : Config) (batch : List Nat) (s : State) : State :=
   else if s.stopping then s
   else s.startFailed
 
+/-- `#version = version`. -/
+def accept (s : State) : State := { s with version := s.candidate }.emit (.accepted s.candidate)
+
 /-- `#startAll` returns: the rest of `#replaceAll` or of `run`. -/
 def startAllDone (cfg : Config) (batch : List Nat) (s : State) : State :=
   if s.ready then
@@ -258,10 +315,10 @@ def mainSettled (cfg : Config) (batch : List Nat) (w : Nat) (ok : Bool) (s : Sta
   if ok then
     let batch := batch ++ [w]
     if batch.length < cfg.workers then
-      match s.fork cfg with
+      match s.fork cfg s.candidate .round with
       | (s, some next) => { s with main := .starting batch next }
       | (s, none) => s.startAllFailed cfg batch
-    else if batch.all (· ∈ s.alive) then s.startAllDone cfg batch
+    else if batch.all (· ∈ s.alive) then s.accept.startAllDone cfg batch
     else s.startAllFailed cfg batch
   else s.startAllFailed cfg batch
 
@@ -275,7 +332,7 @@ def replaceFailed (generation : Nat) (s : State) : State :=
 /-- One turn of the loop of `#replaceOne`, up to its next wait. -/
 def replaceOne (cfg : Config) (generation : Nat) (s : State) : State :=
   if s.stopping = false ∧ generation = s.generation then
-    match s.fork cfg with
+    match s.startReplacement cfg with
     | (s, some w) => { s with replacing := s.replacing ++ [(w, generation)] }
     | (s, none) => s.replaceFailed generation
   else s
@@ -397,7 +454,7 @@ def step (cfg : Config) (s : State) (e : Event) : State :=
 
 /-- The call of `run()`, up to its first wait. -/
 def init (cfg : Config) : State :=
-  match fork cfg {} with
+  match startFirst cfg {} with
   | (s, some w) => { s with main := .starting [] w }
   | (s, none) => s.startAllFailed cfg []
 

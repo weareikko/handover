@@ -31,7 +31,7 @@
 ## Rules that the tests protect
 
 - Retire an old process with `disconnect()` first, and `SIGTERM` only after the drain time. The other order loses requests. A process that listened in a start that fails can have requests too: retire it in the same way.
-- Never resolve the symbolic link of `--cwd`: each reload must follow it again.
+- Resolve the symbolic link of `--cwd` once for each round (`locate()`), never in `config.ts`: each round of a reload must follow it again, and all its processes use the same directory. A replacement after a crash uses the directory of the last round that succeeded, and follows the link only when this directory does not exist any more. Do not resolve the entry file: `node_modules/.bin` contains links.
 - Read no file of the package after the start: a deploy can delete the release that contains it.
 - `gate()` becomes text in a `data:` URL: use nothing from outside the function. It replaces the private `cluster._getServer()`: test a change with each supported version of Node.js.
 - The health check must never use the shared port: the old process could answer.

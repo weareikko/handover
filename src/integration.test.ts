@@ -65,6 +65,17 @@ if (!mkdirSync('started', { recursive: true })) {
 }
 ${APP.replace(/^process.on.*$/m, '')}`;
 
+/** The second process of this release stops 3 s after its start. The others listen. */
+const SECOND_BROKEN = `
+import { appendFileSync as count, readFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+count('starts', '.');
+if (readFileSync('starts', 'utf8').length === 2) {
+  await sleep(3000);
+  throw new Error('broken');
+}
+${APP}`;
+
 interface Release {
   name: string;
   color: string;
@@ -302,6 +313,53 @@ describe('handover', () => {
     process.kill(pid, 'SIGKILL');
     const text = await vi.waitFor(() => get(), { timeout: 10_000, interval: 100 });
     expect(text).not.toContain(String(pid));
+  });
+
+  it('replaces a process with the version in service during a reload that fails', async () => {
+    await stop();
+    await run(BIN, '--workers', '2');
+    const [, killed, kept] = startedPids();
+    // A process that lives less than one second is replaced later.
+    await sleep(1100);
+    release('v2', { source: SECOND_BROKEN });
+    let ended = false;
+    const reloaded = reload().finally(() => (ended = true));
+    const starts = join(directory, 'releases/v2/starts');
+    await vi.waitFor(() => expect(readFileSync(starts, 'utf8')).toBe('..'), { timeout: 5000 });
+    process.kill(killed!, 'SIGKILL');
+    await vi.waitFor(() => expect(startedPids()).toHaveLength(5), { timeout: 2000 });
+    expect(ended).toBe(false);
+    await expect(reloaded).resolves.toBe(1);
+    // The first process of v2 listened: it finishes its requests, then leaves.
+    const [refused, replacement] = startedPids().slice(3);
+    await vi.waitFor(() => expect(isRunning(refused!)).toBe(false), { timeout: 10_000 });
+    const answers = await Promise.all(Array.from({ length: 100 }, () => get()));
+    expect(new Set(answers.map((text) => text.split(' ')[0]))).toEqual(new Set(['v1']));
+    const pids = new Set(answers.map((text) => Number(text.split(' ')[2])));
+    expect(pids).toEqual(new Set([kept, replacement]));
+  });
+
+  it('takes a new release at a reload, not at a crash', async () => {
+    const pid = Number((await get()).split(' ')[2]);
+    release('v2', { color: 'red' });
+    process.kill(pid, 'SIGKILL');
+    const text = await vi.waitFor(() => get(), { timeout: 10_000, interval: 100 });
+    expect(text).toMatch(/^v1 blue /);
+    expect(text).not.toContain(String(pid));
+    await expect(reload()).resolves.toBe(0);
+    await expect(get()).resolves.toMatch(/^v2 red /);
+  });
+
+  it('follows the link after a crash when the release in service is deleted', async () => {
+    let logs = '';
+    app.stderr!.on('data', (chunk) => (logs += String(chunk)));
+    const pid = Number((await get()).split(' ')[2]);
+    release('v2');
+    rmSync(join(directory, 'releases/v1'), { recursive: true });
+    process.kill(pid, 'SIGKILL');
+    const text = await vi.waitFor(() => get(), { timeout: 10_000, interval: 100 });
+    expect(text).toMatch(/^v2 /);
+    expect(logs).toContain('releases/v1 does not exist any more: the new process runs ');
   });
 
   it('refuses an answer that is late, cut, wrong or from an old release', async () => {

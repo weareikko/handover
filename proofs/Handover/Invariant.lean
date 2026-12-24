@@ -201,6 +201,7 @@ def Neutral : Obs → Prop
   | .forkFailed _ | .onReady | .onReload _ _ | .ended _ => True
   | .roundOk | .roundFailed _ | .crashed _ | .replaceFailed | .childLog _ => True
   | .roundStart | .reloadStart | .standIn _ => True
+  | .runs _ _ _ | .located _ | .locateFailed | .gone _ | .accepted _ => True
   | _ => False
 
 theorem emit {o : Obs} (h : Core cfg old s) (hn : Neutral o) (ha : Allowed cfg o s.log) :
@@ -428,7 +429,10 @@ theorem Core.emitForked {w : Nat} (h : Core cfg old s) (hw : w = s.forks)
 
 /-- What `#start` adds to the log. -/
 def Forks (o : Obs) : Prop :=
-  (∃ w, o = .forked w) ∨ (∃ w, o = .forkFailed w) ∨ ∃ t p, o = .armed t p
+  match o with
+  | .forked _ | .forkFailed _ | .armed _ _ => True
+  | .runs _ _ _ | .located _ | .locateFailed | .gone _ => True
+  | _ => False
 
 /-- The parts of the state that `fork` does not change. -/
 structure Kept (s s' : State) : Prop where
@@ -442,8 +446,8 @@ structure Kept (s s' : State) : Prop where
   before : s'.before = s.before
   stopping : s'.stopping = s.stopping
 
-theorem fork_some {s' : State} {w : Nat} (h : Core cfg old s) (ho : .startFailed ∉ s.log)
-    (hf : s.fork cfg = (s', some w)) :
+theorem fork_some {s' : State} {w v : Nat} {o : Origin} (h : Core cfg old s)
+    (ho : .startFailed ∉ s.log) (hf : s.fork cfg v o = (s', some w)) :
     Core cfg old s' ∧ Kept s s' ∧ Grow Forks s.log s'.log ∧ .forked w ∉ s.log ∧ New s'.log w ∧
       .forked w ∈ round s'.log := by
   unfold State.fork at hf
@@ -453,7 +457,8 @@ theorem fork_some {s' : State} {w : Nat} (h : Core cfg old s) (ho : .startFailed
   · split at hf
     · simp at hf
     · have hs : s.stopping = false := by simp_all
-      have hc := h.emitForked rfl hs ho
+      have hr : Core cfg old (s.emit (.runs s.forks v o)) := h.emit trivial trivial
+      have hc := hr.emitForked rfl hs (by simpa [State.emit] using ho)
       have hf0 := h.forks s.forks
       have h1 := h.seen s.forks
       have h2 := h.served s.forks
@@ -463,11 +468,13 @@ theorem fork_some {s' : State} {w : Nat} (h : Core cfg old s) (ho : .startFailed
       obtain ⟨rfl, rfl⟩ := hf
       refine ⟨hc.arm ?_, by constructor <;> rfl, ?_, by grind, ?_, ?_⟩
       · simp only [State.emit]; grind
-      · exact (Grow.refl.cons (o := .forked _) (by simp [Forks])).cons (by simp [Forks])
+      · exact ((Grow.refl.cons (o := .runs _ _ _) (by simp [Forks])).cons (o := .forked _)
+          (by simp [Forks])).cons (by simp [Forks])
       · constructor <;> simp only [State.emit, State.arm, Signaled] at * <;> grind
       · simp [State.emit, State.arm, mem_round_cons]
 
-theorem fork_none {s' : State} (h : Core cfg old s) (hf : s.fork cfg = (s', none)) :
+theorem fork_none {s' : State} {v : Nat} {o : Origin} (h : Core cfg old s)
+    (hf : s.fork cfg v o = (s', none)) :
     Core cfg old s' ∧ Kept s s' ∧ Grow Forks s.log s'.log := by
   unfold State.fork at hf
   dsimp only at hf
@@ -478,11 +485,87 @@ theorem fork_none {s' : State} (h : Core cfg old s) (hf : s.fork cfg = (s', none
   · split at hf
     · simp only [Prod.mk.injEq] at hf
       obtain ⟨rfl, _⟩ := hf
-      refine ⟨Core.emit (o := .forkFailed _) ?_ trivial trivial, by constructor <;> rfl,
-        Grow.refl.cons (by simp [Forks])⟩
+      refine ⟨Core.emit (o := .forkFailed _) (Core.emit (o := .runs _ _ _) ?_ trivial trivial)
+        trivial trivial, by constructor <;> rfl,
+        (Grow.refl.cons (o := .runs _ _ _) (by simp [Forks])).cons (by simp [Forks])⟩
       cases h
       constructor <;> simp only at * <;> grind
     · simp at hf
+
+theorem startFirst_some {s' : State} {w : Nat} (h : Core cfg old s) (ho : .startFailed ∉ s.log)
+    (hf : s.startFirst cfg = (s', some w)) :
+    Core cfg old s' ∧ Kept s s' ∧ Grow Forks s.log s'.log ∧ .forked w ∉ s.log ∧ New s'.log w ∧
+      .forked w ∈ round s'.log := by
+  unfold State.startFirst at hf
+  dsimp only at hf
+  split at hf
+  · rename_i v _
+    have h1 : Core cfg old
+        ({ s with lookups := s.lookups + 1, candidate := v }.emit (.located v)) :=
+      Core.emit (h.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl) trivial trivial
+    obtain ⟨a, k, g, n, m, r⟩ := fork_some h1 (by simpa [State.emit] using ho) hf
+    exact ⟨a, ⟨k.1, k.2, k.3, k.4, k.5, k.6, k.7, k.8, k.9⟩,
+      (Grow.refl.cons (o := .located _) (by simp [Forks])).trans g,
+      fun hx => n (by simp [State.emit, hx]), m, r⟩
+  · simp at hf
+
+theorem startFirst_none {s' : State} (h : Core cfg old s) (hf : s.startFirst cfg = (s', none)) :
+    Core cfg old s' ∧ Kept s s' ∧ Grow Forks s.log s'.log := by
+  unfold State.startFirst at hf
+  dsimp only at hf
+  split at hf
+  · rename_i v _
+    have h1 : Core cfg old
+        ({ s with lookups := s.lookups + 1, candidate := v }.emit (.located v)) :=
+      Core.emit (h.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl) trivial trivial
+    obtain ⟨a, k, g⟩ := fork_none h1 hf
+    exact ⟨a, ⟨k.1, k.2, k.3, k.4, k.5, k.6, k.7, k.8, k.9⟩,
+      (Grow.refl.cons (o := .located _) (by simp [Forks])).trans g⟩
+  · simp only [Prod.mk.injEq] at hf
+    obtain ⟨rfl, _⟩ := hf
+    exact ⟨Core.emit (h.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl) trivial trivial,
+      by constructor <;> rfl, Grow.refl.cons (by simp [Forks])⟩
+
+theorem startReplacement_some {s' : State} {w : Nat} (h : Core cfg old s)
+    (ho : .startFailed ∉ s.log) (hf : s.startReplacement cfg = (s', some w)) :
+    Core cfg old s' ∧ Kept s s' ∧ Grow Forks s.log s'.log ∧ .forked w ∉ s.log ∧ New s'.log w ∧
+      .forked w ∈ round s'.log := by
+  unfold State.startReplacement at hf
+  dsimp only at hf
+  have h0 : Core cfg old { s with lookups := s.lookups + 1 } :=
+    h.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  split at hf
+  · split at hf
+    · have h1 : Core cfg old ({ s with lookups := s.lookups + 1 }.emit (.gone s.version)) :=
+        h0.emit trivial trivial
+      obtain ⟨a, k, g, n, m, r⟩ := fork_some h1 (by simpa [State.emit] using ho) hf
+      exact ⟨a, ⟨k.1, k.2, k.3, k.4, k.5, k.6, k.7, k.8, k.9⟩,
+        (Grow.refl.cons (o := .gone _) (by simp [Forks])).trans g,
+        fun hx => n (by simp [State.emit, hx]), m, r⟩
+    · simp at hf
+  · obtain ⟨a, k, g, n, m, r⟩ := fork_some h0 ho hf
+    exact ⟨a, ⟨k.1, k.2, k.3, k.4, k.5, k.6, k.7, k.8, k.9⟩, g, n, m, r⟩
+
+theorem startReplacement_none {s' : State} (h : Core cfg old s)
+    (hf : s.startReplacement cfg = (s', none)) :
+    Core cfg old s' ∧ Kept s s' ∧ Grow Forks s.log s'.log := by
+  unfold State.startReplacement at hf
+  dsimp only at hf
+  have h0 : Core cfg old { s with lookups := s.lookups + 1 } :=
+    h.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  split at hf
+  · have h1 : Core cfg old ({ s with lookups := s.lookups + 1 }.emit (.gone s.version)) :=
+      h0.emit trivial trivial
+    split at hf
+    · obtain ⟨a, k, g⟩ := fork_none h1 hf
+      exact ⟨a, ⟨k.1, k.2, k.3, k.4, k.5, k.6, k.7, k.8, k.9⟩,
+        (Grow.refl.cons (o := .gone _) (by simp [Forks])).trans g⟩
+    · simp only [Prod.mk.injEq] at hf
+      obtain ⟨rfl, _⟩ := hf
+      exact ⟨h1.emit trivial trivial, by constructor <;> rfl,
+        (Grow.refl.cons (o := .gone _) (by simp [Forks])).cons (by simp [Forks])⟩
+  · obtain ⟨a, k, g⟩ := fork_none h0 hf
+    exact ⟨a, ⟨k.1, k.2, k.3, k.4, k.5, k.6, k.7, k.8, k.9⟩, g⟩
 
 /-- What `before` is, during a reload: the processes in service that did not start to serve since. -/
 structure Before (s : State) : Prop where
@@ -675,7 +758,7 @@ theorem Inv.replaceFailed {generation : Nat} (h : Inv cfg none s) (hs : ∃ w, .
     · exact h1.arm (h1.core.arm (by simpa [State.emit] using hs))
 
 theorem Forks.harmless {o : Obs} (h : Forks o) : Harmless (fun _ => False) o := by
-  grind [Forks, Harmless]
+  cases o <;> simp_all [Forks, Harmless]
 
 theorem Inv.replaceOne {generation : Nat} (h : Inv cfg none s) (hs : ∃ w, .serve w ∈ s.log) :
     Inv cfg none (s.replaceOne cfg generation) := by
@@ -684,7 +767,7 @@ theorem Inv.replaceOne {generation : Nat} (h : Inv cfg none s) (hs : ∃ w, .ser
   · split
     · rename_i s' w hf
       have ho : .startFailed ∉ s.log := fun hx => hs.elim fun v => h.core.failed hx v
-      obtain ⟨a, k, g, n, m, _⟩ := fork_some h.core ho hf
+      obtain ⟨a, k, g, n, m, _⟩ := startReplacement_some h.core ho hf
       have hi : Inv cfg none s' := h.grow a (g.mono fun _ => Forks.harmless) (by simp) k.main
         k.replacing k.ready k.reloading k.pending k.before (by simp [k.stopping])
       have hm := h.main
@@ -716,7 +799,7 @@ theorem Inv.replaceOne {generation : Nat} (h : Inv cfg none s) (hs : ∃ w, .ser
             have := e1 p
             grind
     · rename_i s' hf
-      obtain ⟨a, k, g⟩ := fork_none h.core hf
+      obtain ⟨a, k, g⟩ := startReplacement_none h.core hf
       obtain ⟨v, hv⟩ := hs
       exact (h.grow a (g.mono fun _ => Forks.harmless) (by simp) k.main k.replacing k.ready
         k.reloading k.pending k.before (by simp [k.stopping])).replaceFailed ⟨v, g.mem hv⟩
@@ -1028,7 +1111,7 @@ theorem Inv.beginRound (hc : Core cfg [] s) (hw : Waits none s) (hm : s.main = .
   unfold State.beginRound
   split
   · rename_i s' w hf
-    obtain ⟨a, k, g, n, m, r⟩ := fork_some hc' (by simpa [State.emit] using ho) hf
+    obtain ⟨a, k, g, n, m, r⟩ := startFirst_some hc' (by simpa [State.emit] using ho) hf
     have hw2 := hw'.harmless (g.mono fun _ => Forks.harmless) k.replacing (by simp)
     have h1 := fun o => g.mem (o := o)
     have h2 := fun o => g.mem_or (o := o)
@@ -1056,7 +1139,7 @@ theorem Inv.beginRound (hc : Core cfg [] s) (hw : Waits none s) (hm : s.main = .
       have := ((hw p hp).1 (by simp)).forked
       grind
   · rename_i s' hf
-    obtain ⟨a, k, g⟩ := fork_none hc' hf
+    obtain ⟨a, k, g⟩ := startFirst_none hc' hf
     have hw2 := hw'.harmless (g.mono fun _ => Forks.harmless) k.replacing (by simp)
     have h1 := fun o => g.mem (o := o)
     have h4 := fun o => g.mem_round_or (m := .roundStart) (by simp [Forks]) (o := o)
@@ -1419,7 +1502,13 @@ theorem Inv.mainSettled {skip : Option Nat} {batch : List Nat} {w : Nat} {ok : B
     · rename_i hlt
       split
       · rename_i hall
-        refine Inv.startAllDone hc hw rfl hp hb ?_ fun v hv => by
+        have hc' : Core cfg [] ({ s with main := .idle }.accept) :=
+          Core.emit (hc.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl) trivial trivial
+        have g : Grow (Harmless fun _ => False) { s with main := .idle }.log
+            { s with main := .idle }.accept.log := Grow.refl.cons trivial
+        refine Inv.startAllDone hc' (hw.harmless g rfl (by simp)) rfl
+          (hp.grow g rfl rfl rfl rfl id) (hb.grow g (by simp) rfl rfl) ?_ fun v hv => by
+          show v ∈ s.alive
           simpa using List.all_eq_true.mp hall v hv
         simp only [List.length_append, List.length_singleton] at *
         omega
@@ -1740,7 +1829,7 @@ theorem Inv.init : Inv cfg none (State.init cfg) := by
   unfold State.init
   split
   · rename_i s' w hf
-    obtain ⟨a, k, g, n, m, r⟩ := fork_some .empty (by simp) hf
+    obtain ⟨a, k, g, n, m, r⟩ := startFirst_some .empty (by simp) hf
     have g := g.mono fun _ => Forks.harmless
     have hp' := hp.grow g k.ready k.reloading k.pending k.before (by simp [k.stopping])
     refine ⟨a.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl, hw.harmless g k.replacing (by simp), ?_⟩
@@ -1748,7 +1837,7 @@ theorem Inv.init : Inv cfg none (State.init cfg) := by
       by simp, ?_, fun _ => m, fun _ => r⟩
     simp [k.replacing]
   · rename_i s' hf
-    obtain ⟨a, k, g⟩ := fork_none .empty hf
+    obtain ⟨a, k, g⟩ := startFirst_none .empty hf
     have g := g.mono fun _ => Forks.harmless
     exact Inv.startAllFailed a (hw.harmless g k.replacing (by simp)) k.main
       (hp.grow g k.ready k.reloading k.pending k.before (by simp [k.stopping]))
@@ -1808,11 +1897,30 @@ theorem stopAll_keeps {code : Nat} : Keeps s (s.stopAll code) := by
   · refine Keeps.trans ?_ finishWhenEmpty_keeps
     exact Keeps.trans ⟨rfl, rfl⟩ (foldl_keeps (fun _ _ => terminate_keeps) _ _)
 
-theorem fork_keeps : Keeps s (s.fork cfg).1 := by
+theorem fork_keeps {v : Nat} {o : Origin} : Keeps s (s.fork cfg v o).1 := by
   unfold State.fork
   dsimp only
   repeat' split
   all_goals exact ⟨rfl, rfl⟩
+
+theorem startFirst_keeps : Keeps s (s.startFirst cfg).1 := by
+  unfold State.startFirst
+  dsimp only
+  split
+  · refine Keeps.trans ?_ fork_keeps
+    exact ⟨rfl, rfl⟩
+  · exact ⟨rfl, rfl⟩
+
+theorem startReplacement_keeps : Keeps s (s.startReplacement cfg).1 := by
+  unfold State.startReplacement
+  dsimp only
+  split
+  · split
+    · refine Keeps.trans ?_ fork_keeps
+      exact ⟨rfl, rfl⟩
+    · exact ⟨rfl, rfl⟩
+  · refine Keeps.trans ?_ fork_keeps
+    exact ⟨rfl, rfl⟩
 
 theorem finishReload_keeps {ok replaced : Bool} : Keeps s (s.finishReload ok replaced) := by
   unfold State.finishReload
@@ -1820,7 +1928,7 @@ theorem finishReload_keeps {ok replaced : Bool} : Keeps s (s.finishReload ok rep
   split <;> exact ⟨rfl, rfl⟩
 
 theorem beginRound_keeps : Keeps s (s.beginRound cfg) := by
-  have k := fork_keeps (cfg := cfg)
+  have k := startFirst_keeps (cfg := cfg)
     (s := { s with pending := false, reloading := true }.emit .roundStart)
   unfold State.beginRound
   split
@@ -1870,11 +1978,11 @@ theorem mainSettled_few {batch : List Nat} {w : Nat} {ok : Bool} (h : Few cfg s)
   dsimp only
   repeat' split
   · rename_i heq
-    have k := fork_keeps (cfg := cfg) (s := { s with main := .idle })
+    have k := fork_keeps (cfg := cfg) (v := s.candidate) (o := .round) (s := { s with main := .idle })
     rw [heq] at k
     exact Few.keeps h k
   · rename_i heq
-    have k := fork_keeps (cfg := cfg) (s := { s with main := .idle })
+    have k := fork_keeps (cfg := cfg) (v := s.candidate) (o := .round) (s := { s with main := .idle })
     rw [heq] at k
     exact h.keeps (k.trans startAllFailed_keeps)
   · exact startAllDone_few
@@ -1890,7 +1998,7 @@ theorem replaceFailed_keeps {g : Nat} : Keeps s (s.replaceFailed g) := by
   · exact ⟨rfl, rfl⟩
 
 theorem replaceOne_keeps {g : Nat} : Keeps s (s.replaceOne cfg g) := by
-  have k := fork_keeps (cfg := cfg) (s := s)
+  have k := startReplacement_keeps (cfg := cfg) (s := s)
   unfold State.replaceOne
   repeat' split
   · rename_i heq
@@ -2010,7 +2118,7 @@ theorem Few.step {e : Event} (h : Few cfg s) : Few cfg (s.step cfg e) := by
 
 theorem few_exec (cfg : Config) (events : List Event) : Few cfg (State.exec cfg events) := by
   have hi : Few cfg (State.init cfg) := by
-    have k := fork_keeps (cfg := cfg) (s := {})
+    have k := startFirst_keeps (cfg := cfg) (s := {})
     unfold State.init
     split
     · rename_i heq

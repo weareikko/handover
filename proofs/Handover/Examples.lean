@@ -11,8 +11,13 @@ namespace Handover.Examples
 
 open State
 
-/-- Two processes, and `fork` never throws. -/
-def two : Config := ⟨2, by decide, fun _ => false⟩
+/-- Two processes, and `fork` never throws. The link changes before each call of `locate`. -/
+def two : Config where
+  workers := 2
+  pos := by decide
+  throws _ := false
+  lookup call := some call
+  gone _ := false
 
 /-- The processes 0 and 1 start and listen. -/
 def started : List Event := [.listening 0, .listening 1]
@@ -74,6 +79,27 @@ theorem stand_in_serves_then_leaves :
     (exec two late).active = [4, 2] ∧ (exec two late).standIns = [2] ∧
       (exec two (late ++ [.listening 5])).active = [4, 5] ∧
       .disconnect 2 ∈ (exec two (late ++ [.listening 5])).log := by
+  decide
+
+/-- The process 0 stops during a reload that looks at the link again and finds the version 1. The process 3
+takes its place with the version 0. The reload fails, then the process 3 enters service. -/
+theorem replacement_keeps_version :
+    let log := (exec two (started ++ [.request, .exit 0 false, .exit 2 false, .listening 3])).log
+    .runs 2 1 .round ∈ log ∧ .runs 3 0 .replacement ∈ log ∧ .roundFailed false ∈ log ∧
+      .serve 3 ∈ log ∧ .accepted 1 ∉ log := by
+  decide
+
+/-- The same crash, but the version 0 does not exist any more: the process 3 runs what the link gives. -/
+theorem gone_version_follows_link :
+    let log := (exec { two with gone := fun _ => true } (started ++ [.exit 0 false])).log
+    .gone 0 ∈ log ∧ .runs 2 1 .fallback ∈ log := by
+  decide
+
+/-- The link is broken: the reload fails, and starts no process. -/
+theorem broken_link :
+    let log := (exec { two with lookup := fun call => if call = 0 then some 0 else none }
+      (started ++ [.request])).log
+    .locateFailed ∈ log ∧ .onReload false false ∈ log ∧ .forked 2 ∉ log := by
   decide
 
 theorem stop_ends :

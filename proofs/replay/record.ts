@@ -15,6 +15,11 @@ export interface Trace {
   workers: number;
   /** The calls of `fork` that threw, by number, from 0. */
   throws: number[];
+  /**
+   * The results of `locate`, in the order of the calls: `3` is the version 3, `x` an error, and `-` the
+   * version in service. `g` before `3` or `x`: the version in service does not exist any more.
+   */
+  lookups: string[];
   steps: Step[];
 }
 
@@ -88,8 +93,15 @@ const settle = (): Promise<void> =>
 export async function record(seed: number): Promise<Trace> {
   const random = randomFrom(seed);
   const pick = <T>(values: readonly T[]): T => values[Math.floor(random() * values.length)]!;
-  const trace: Trace = { seed, workers: 1 + Math.floor(random() * 4), throws: [], steps: [] };
+  const trace: Trace = {
+    seed,
+    workers: 1 + Math.floor(random() * 4),
+    throws: [],
+    lookups: [],
+    steps: [],
+  };
   const throwRate = pick([0, 0, 0.05, 0.2]);
+  const goneRate = pick([0, 0, 0.2]);
   const crashRate = pick([0.1, 0.5, 1.5]);
   const stopRate = pick([0, 0.05, 0.3]);
   const length = 10 + Math.floor(random() * 60);
@@ -100,6 +112,8 @@ export async function record(seed: number): Promise<Trace> {
   const alive = new Set<RecordedWorker>();
   const timers = new Map<number, { callback: () => void; due: number }>();
   let forks = 0;
+  /** The version that the link gives. */
+  let link = 0;
   let nextTimer = 0;
   let code: number | undefined;
   let ready = false;
@@ -117,9 +131,27 @@ export async function record(seed: number): Promise<Trace> {
   vi.stubGlobal('clearTimeout', (id: number) => void timers.delete(id));
 
   const supervisor = new Supervisor({
-    fork: () => {
+    locate: (inService) => {
+      const gone = inService !== undefined && random() < goneRate;
+      if (inService !== undefined && !gone) {
+        trace.lookups.push('-');
+        return inService;
+      }
+      if (gone) add(`gone ${inService}`);
+      if (random() < 0.7) link += 1;
+      const broken = random() < throwRate;
+      trace.lookups.push(`${gone ? 'g' : ''}${broken ? 'x' : link}`);
+      if (broken) {
+        add('locate failed');
+        throw new Error('no directory');
+      }
+      if (!gone) add(`locate ${link}`);
+      return String(link);
+    },
+    fork: (version) => {
       const id = forks;
       forks += 1;
+      add(`runs ${id} ${version}`);
       if (random() < throwRate) {
         trace.throws.push(id);
         add(`throw ${id}`);
@@ -255,9 +287,9 @@ export async function record(seed: number): Promise<Trace> {
 }
 
 /** The text that `Replay.lean` reads. */
-export const format = ({ seed, workers, throws, steps }: Trace): string =>
+export const format = ({ seed, workers, throws, lookups, steps }: Trace): string =>
   [
-    `T ${seed} ${workers} ${throws.join(',') || '-'}`,
+    `T ${seed} ${workers} ${throws.join(',') || '-'} ${lookups.join(',')}`,
     ...steps.map(
       ({ event, effects, timers }) => `S ${event}|${effects.join(';')}|${timers.join(',')}`,
     ),

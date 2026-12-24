@@ -145,7 +145,7 @@ function resolveStart(argv: string[], base: string): StartConfig {
   if (!Number.isInteger(workers) || workers < 1) {
     throw new UsageError(`--workers is a number from 1, not "${values.workers}".`);
   }
-  // Never resolve symbolic links here: with `--cwd current`, each reload must follow the link again.
+  // Never resolve symbolic links here: with `--cwd current`, each reload must follow the link again. `start.ts` does it.
   const cwd = resolve(base, values.cwd);
   return {
     command: 'start',
