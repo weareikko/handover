@@ -22,6 +22,20 @@ function failsAfterSuccess({ steps }: Trace): boolean {
   return false;
 }
 
+/** A stop when a process already has its SIGTERM, and still lives. */
+function stopsAfterSigterm({ steps }: Trace): boolean {
+  const signaled = new Set<string>();
+  for (const { event, effects } of steps) {
+    if (event === 'stop' && signaled.size > 0) return true;
+    const [name, id] = event.split(' ');
+    if (name === 'exit') signaled.delete(id!);
+    for (const effect of effects) {
+      if (effect.startsWith('SIGTERM ')) signaled.add(effect.slice('SIGTERM '.length));
+    }
+  }
+  return false;
+}
+
 /** A stop between the start of a reload and its result. */
 function stopsDuringReload({ steps }: Trace): boolean {
   let reloading = false;
@@ -58,6 +72,7 @@ const cases: Record<string, (trace: Trace) => boolean> = {
   'full stop with code 0': (trace) => has(trace, 'end 0'),
   'full stop with code 1': (trace) => has(trace, 'end 1'),
   'stop during a reload': stopsDuringReload,
+  'stop after the SIGTERM of a process': stopsAfterSigterm,
   'replacement that arrives after a reload': ({ steps }) =>
     steps.some(
       ({ event, effects }) =>
