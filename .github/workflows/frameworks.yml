@@ -1,0 +1,56 @@
+name: Frameworks
+
+# Real apps, reloaded under load. Slower than ci.yml, and it installs a lot of
+# packages: it runs only when handover or an app changes, and each week.
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'bin/**'
+      - 'frameworks/**'
+      - 'package.json'
+      - '.github/workflows/frameworks.yml'
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frameworks-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  reload:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - astro
+          - express
+          - fastify
+          - hono
+          - koa
+          - next
+          - next-standalone
+          - nuxt
+          - react-router
+          - sveltekit
+          - typescript
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:frameworks -- "$APP"
+        env:
+          APP: ${{ matrix.app }}

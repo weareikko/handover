@@ -43,6 +43,7 @@
   "scripts": {
     "build": "vite build && tsgo --emitDeclarationOnly",
     "test": "vite build --logLevel warn && vitest run",
+    "test:frameworks": "vite build --logLevel warn && node frameworks/run.js",
     "test:ci": "vite build --logLevel warn && vitest run --coverage",
     "typecheck": "tsgo --noEmit && tsgo -p tsconfig.test.json --noEmit && tsgo -p site/tsconfig.json",
     "lint": "oxlint",
